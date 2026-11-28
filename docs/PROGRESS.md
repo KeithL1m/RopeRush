@@ -60,6 +60,18 @@ bounce and hold W to land in the FinalStretchZone; **user-tested 2026-10-16: wor
 - **Ragdoll Phase 1 done:** rig on `PlayerPrefab` (off), `RagdollRig.cs`, rebuild menu, `CharacterTest` preview,
   comedic launch (tumble + flailing). Look approved by the user.
 
+### Pendulum pass-through fix (2026-11-28) ✅ user-tested same day: "feels really good now"
+User report: players sometimes "phase into" the pendulum when hit. Cause: the ball is trigger-only (no solid
+collider), so only the knockback gets the player out, and the 20 m/s push straight away from the ball is slower than the
+ball itself (~32 m/s at the bottom: 24.6 m arm, 75° swing, 1 rad/s), so it caught up and swallowed them. Fix in
+`PendulumHazard`: tracks the ball's velocity and tops up the push along the swing direction to at least
+`_outrunBallFactor` (1.2) × ball speed. Normal round after the ragdoll rig: ✅ user-tested 2026-11-28, feels the same.
+Test: get hit at the bottom of the swing, head-on and from the side. Does it still overlap? Is the hit now too strong
+(flung off the platform too often)? If so, lower `_outrunBallFactor` toward 1.0 or the stun time.
+
+Spinner: 0.5 felt too fast (user, 2026-11-28), so `RotationX.prefab` `Rotator.speed` is back to **0.4** (no scene
+overrides on it). Settled; ignore test 2 below.
+
 ### Still needs testing (quick, one machine)
 1. **Normal round after the ragdoll rig was added** (host + VP, restart the VP: `PlayerPrefab` changed). Should feel
    exactly as before (the rig is off). Watch for anything new: odd collisions, the Slingshot pass-through, console

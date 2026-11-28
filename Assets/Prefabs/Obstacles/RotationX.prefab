@@ -420,6 +420,6 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 2a4a9cafee43ebf41a59e59bbfa21f2b, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::Rotator
-  speed: 0.5
+  speed: 0.4
   phaseOffsetDegrees: 0
   axis: {x: 0, y: 0, z: 1}
