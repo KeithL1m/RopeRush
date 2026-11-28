@@ -3,7 +3,7 @@
 Tracks implementation status against [GDD.md](GDD.md). Update this file whenever a
 GDD system is added, changed, or a milestone gate is crossed — don't let it drift.
 
-Last verified against repo: **2026-10-30** (end of session), on top of commit `12d88d7` ("Adding ragdoll effect to the
+Last verified against repo: **2026-11-28** (pendulum fix + spinner 0.4 + Phase 2 decisions; earlier notes from 2026-10-30), on top of commit `12d88d7` ("Adding ragdoll effect to the
 players"; `f55e795` has the course rescale). The Editor reports no compile errors. `Backups/` (pre-rescale copies of
 `GameScene` and 4 obstacle prefabs) was committed in that work; remove it with `git rm -r Backups` once the rescaled
 course is trusted (git history keeps the originals anyway).
@@ -43,7 +43,11 @@ the last bounce pad `Bounce (8)`, marks all checkpoints before Finish as passed 
 bounce and hold W to land in the FinalStretchZone; **user-tested 2026-10-16: works well**). Keep F8/F9 until two-machine testing exists.
 
 ---
-## ▶ Start here next session (updated 2026-10-30, end of session)
+## ▶ Start here next session (updated 2026-11-28, end of session)
+
+**Next session: start Ragdoll Phase 2** (user asked 2026-11-28; decisions are in the table below, all picked). All
+one-machine tests are done (pendulum fix ✅, spinner back to 0.4). Short session on 2026-11-28; the 2026-10-30 notes
+below are still current.
 
 ### Done on 2026-10-30 (details in the sections below)
 - **Fixes:** `TagManager.asset` "Unable to parse" popup on every startup (bare `-` lines from a hand edit; the
