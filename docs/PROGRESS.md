@@ -79,18 +79,18 @@ overrides on it). Settled; ignore test 2 below.
 2. **Spinner at speed 0.5** (`RotationX.prefab` `Rotator.speed` 0.4 → 0.5): set after the course playtest, not
    re-played. Hard enough now? Try 0.6 if still easy.
 
-### Phase 2 decisions (the user will pick these at the start of next session; my recommendation first)
-| # | Question | Recommended | Alternative |
+### Phase 2 decisions ✅ picked by the user 2026-11-28
+| # | Question | Decision | Note |
 |---|---|---|---|
-| 1 | Does a **Shove** (final stretch) ragdoll? | No at first, keep its 0.3 s stun; built as a per-hazard switch to try later | Shove ragdolls too |
-| 2 | **Getting up** | 0.4 s blend from the sprawl to standing (GDD) | Mixamo "Getting Up" clips (face up + face down), user downloads |
-| 3 | **Pull key** | Reuse RMB: means Pull when your partner is down | A separate key |
-| 4 | **Pull targets** | Only ragdolled partners (GDD) | Also partners just falling off an edge |
-| 5 | **Player layer** (so ragdoll limbs don't collide with other players over the network; players and the course are both on `Default` today) | Move `PlayerPrefab` to a new `Player` layer, check ground checks / rope / camera still work | Keep `Default`, ignore collisions per pair in code |
+| 1 | Does a **Shove** ragdoll? | **No**, keeps its 0.3 s stun; build ragdoll as a per-hazard switch | User likes the idea of Shove ragdolls for comedy: **remember to offer turning it on** once ragdoll works |
+| 2 | **Getting up** | **0.4 s blend** from the sprawl to standing (GDD) | User will most likely add Mixamo "Getting Up" clips later: keep the get-up step easy to swap for clips |
+| 3 | **Pull key** | **Reuse RMB**: Pull when your partner is down, Tow otherwise | |
+| 4 | **Pull targets** | **Only ragdolled partners** (GDD) | Falling partners stay Tow's job, so the two moves don't overlap |
+| 5 | **Player layer** | **New `Player` layer** for `PlayerPrefab`, plus collision matrix | Check ground checks, rope and camera still work after the move |
 
 ### Next session, in order
 1. The two quick tests above.
-2. The user picks the Phase 2 decisions.
+2. ~~The user picks the Phase 2 decisions~~ ✅ 2026-11-28 (table above).
 3. **Ragdoll Phase 2** (then 3–5, below). Post short progress updates; user tests after each phase.
 4. **Jump/fall animation** (small, item 4 below): needs a Mixamo clip from the user.
 5. Still blocked: two-machine Relay test + friend playtest (item 5 below).
@@ -111,7 +111,7 @@ overrides on it). Settled; ignore test 2 below.
    4. Rope: attach to the hips while down; going down cancels Slingshot/Tow; no new moves, leash off while down.
    5. Pull (Recover): RMB on a ragdolled teammate in range reels them in (`TetherState.Recovering`, Tow's pattern);
       within ~6 m or on release they get up early.
-   Open decisions: see "Phase 2 decisions" above (the user picks them next session).
+   Decisions: see "Phase 2 decisions" above (picked 2026-11-28).
    Phase 2 starting points: `SyncRushPlayerController.Knockback()` is the single owner-only entry for hits (callers:
    `PendulumHazard`, `SpinnerHazard`, `PlayerShove`, and `PlayerTether`'s Slingshot launch, which must never ragdoll);
    `RagdollRig.Launch/SetRagdolled/Hips`; `PlayerRaceProgress.Teleport` (respawn should end a ragdoll, and place feet
