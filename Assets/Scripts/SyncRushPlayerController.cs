@@ -413,6 +413,10 @@ namespace SyncRush
             _platformHitNormal   = hit.normal;
         }
 
+        // Everything except ragdoll bones: a knocked-down body (anyone's) is never footing.
+        private static int _groundMask;
+        private static int GroundMask => _groundMask != 0 ? _groundMask : (_groundMask = ~LayerMask.GetMask("PlayerRagdoll"));
+
         private bool HasWalkableGround()
         {
             float minNormalY = Mathf.Cos(_cc.slopeLimit * Mathf.Deg2Rad);
@@ -422,7 +426,7 @@ namespace SyncRush
             // floor is flat. Check straight down for the real surface before denying footing.
             Vector3 origin = transform.TransformPoint(_cc.center);
             float reach = _cc.height * 0.5f + _cc.skinWidth + 0.1f;
-            return Physics.Raycast(origin, Vector3.down, out RaycastHit hit, reach, ~0, QueryTriggerInteraction.Ignore)
+            return Physics.Raycast(origin, Vector3.down, out RaycastHit hit, reach, GroundMask, QueryTriggerInteraction.Ignore)
                    && hit.normal.y >= minNormalY;
         }
 

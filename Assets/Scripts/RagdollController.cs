@@ -67,8 +67,6 @@ namespace SyncRush
         private Transform _ybot;           // the rig's transform
         private Vector3 _ybotLocalPosition;
         private Quaternion _ybotLocalRotation;
-        private Collider[] _rootColliders; // the player's own CharacterController + capsule
-        private Collider[] _boneColliders;
 
         private State _state;
         private float _downTimer;
@@ -108,12 +106,6 @@ namespace SyncRush
             _ybotLocalPosition = _ybot.localPosition;
             _ybotLocalRotation = _ybot.localRotation;
 
-            _rootColliders = GetComponents<Collider>();
-            var bodies = _rig.GetComponentsInChildren<Rigidbody>(true);
-            var bones = new System.Collections.Generic.List<Collider>();
-            foreach (var body in bodies) bones.AddRange(body.GetComponents<Collider>());
-            _boneColliders = bones.ToArray();
-
             // Every transform under the model except the model root itself (restored separately on re-attach).
             var all = _ybot.GetComponentsInChildren<Transform>(true);
             _bones = new Transform[all.Length - 1];
@@ -150,11 +142,8 @@ namespace SyncRush
             if (_ybot.gameObject.scene != gameObject.scene)
                 UnityEngine.SceneManagement.SceneManager.MoveGameObjectToScene(_ybot.gameObject, gameObject.scene);
 
+            // The player's capsule (layer Player) and the bones (PlayerRagdoll) don't collide: Physics settings matrix.
             _rig.SetRagdolled(true);
-            // IgnoreCollision resets whenever a collider is disabled, so redo it every time the bones switch on.
-            foreach (var root in _rootColliders)
-                foreach (var bone in _boneColliders)
-                    Physics.IgnoreCollision(root, bone, true);
             _rig.Launch(hitVelocity);
 
             if (_debugLog)

@@ -59,7 +59,7 @@ child of the player root, so moving the root to follow the hips drags the ragdol
   `RagdollController` on `PlayerPrefab` (`_minRagdollSpeed` 8): `TryGoDown` only logs `[Ragdoll] ... KNOCKED DOWN`
   for now; `IsDown` (always false until step 2) makes Knockback ignore hits. Note: every pendulum/spinner hit is
   ≥ 20 m/s, so all of them qualify; the 8 m/s floor only matters if hazard forces are lowered later.
-- **Step 2, knockdown ✅ built 2026-12-04, awaiting test.** `RagdollController` states Standing → Ragdolled →
+- **Step 2, knockdown ✅ done 2026-12-04 (user-tested: ragdoll, get-up and camera all good).** `RagdollController` states Standing → Ragdolled →
   GettingUp. Going down: `YBot` is detached from `Model` (moved to the player's scene), rig on, own root colliders
   `IgnoreCollision` vs bone colliders (redone each time: it resets when colliders are disabled), `RagdollRig.Launch`;
   `Knockback` then skips the plain knockback and clears motion. While ragdolled the controller's `FollowRagdoll` puts the
@@ -74,12 +74,21 @@ child of the player root, so moving the root to follow the hips drags the ragdol
   + 4 up, `_debugHitSpeed` / `_debugHitLift`). Remove with F8/F9.
   User test with F7: "the get back up animation looks fine". Camera "zoomed into the player" for 1–2 s on a knockdown:
   `PlayerCameraController`'s probe skipped only colliders under the player root, and the detached bones aren't, so it
-  collapsed onto its own limbs. Fixed 2026-12-04: the probe also skips the `PlayerRagdoll` layer. Awaiting re-test.
+  collapsed onto its own limbs. Fixed 2026-12-04: the probe also skips the `PlayerRagdoll` layer. ✅ User: "fixed now".
   - **⚠ Known possible defect (user: keep for later, fine for now, 2026-12-04): getting up in mid-air.** No explicit
     ground requirement: "settled" (hips < 2 m/s for 0.2 s) normally means lying on something, but the 4 s cap stands
     the player up regardless (logs "no floor under the hips"), and a straight-up launch is briefly near-still at its
     apex. **If a playtest shows mid-air get-ups:** only get up with floor close under the hips; at the cap keep waiting
     if airborne (death zone or landing ends it), with a ~8 s failsafe so a body draped over an edge can't stay stuck.
+- **Step 3, Player layer ✅ built 2026-12-04, awaiting test.** New layer **`Player` (slot 10)** on the `PlayerPrefab`
+  root only (CharacterController + capsule; children keep their layers). Collision matrix: `Player` × `PlayerRagdoll`
+  off, everything else still on. User picked **Option A: players pass through ragdolls** (own and others').
+  Ground check (`HasWalkableGround`) now masks out `PlayerRagdoll`. Step 2's per-pair `IgnoreCollision` removed (the
+  matrix covers it). Checked: no code or serialized mask depended on the player being on `Default` (all masks are
+  Everything or empty; rope drape uses `DefaultRaycastLayers` and already skips players).
+  - **Option B for later (after Phase 3):** players bump/kick ragdolls. Do it as a deliberate kick impulse on contact,
+    applied on the downed player's (owner's) machine so it replicates; turn the matrix back on or detect contact
+    another way. Offer alongside "Shove ragdolls" once networking is in.
 
 ### Done on 2026-10-30 (details in the sections below)
 - **Fixes:** `TagManager.asset` "Unable to parse" popup on every startup (bare `-` lines from a hand edit; the

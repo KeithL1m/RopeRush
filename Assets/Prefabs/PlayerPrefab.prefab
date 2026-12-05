@@ -19,7 +19,7 @@ GameObject:
   - component: {fileID: 1949581178165433476}
   - component: {fileID: 2364439093370373028}
   - component: {fileID: 5567159095578743911}
-  m_Layer: 0
+  m_Layer: 10
   m_Name: PlayerPrefab
   m_TagString: Untagged
   m_Icon: {fileID: 0}
@@ -304,7 +304,18 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::SyncRush.RagdollController
   _minRagdollSpeed: 8
+  _lightHitSpeed: 20
+  _heavyHitSpeed: 40
+  _minDownTime: 1.5
+  _maxDownTime: 2.5
+  _downTimeCap: 4
+  _settledSpeed: 2
+  _settledTime: 0.2
+  _getUpBlendTime: 0.4
+  _groundSearchDistance: 6
   _debugLog: 1
+  _debugHitSpeed: 10
+  _debugHitLift: 4
 --- !u!1 &7634273746890508598
 GameObject:
   m_ObjectHideFlags: 0
