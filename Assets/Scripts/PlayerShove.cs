@@ -82,6 +82,7 @@ namespace SyncRush
         private void TryShove()
         {
             if (!IsSpawned || !RopesCut || Time.time < _nextShoveTime) return;
+            if (RagdollController.IsPlayerDown(this)) return; // no Shove while knocked down
 
             PlayerShove target = FindTarget();
             if (target == null) return; // a miss costs nothing
@@ -103,6 +104,7 @@ namespace SyncRush
             foreach (var other in Spawned)
             {
                 if (other == this || !other.IsSpawned) continue;
+                if (RagdollController.IsPlayerDown(other)) continue; // can't shove a downed player
 
                 Vector3 offset = other.transform.position - transform.position;
                 float dist = offset.magnitude;

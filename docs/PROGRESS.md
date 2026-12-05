@@ -3,8 +3,8 @@
 Tracks implementation status against [GDD.md](GDD.md). Update this file whenever a
 GDD system is added, changed, or a milestone gate is crossed — don't let it drift.
 
-Last verified against repo: **2026-11-28** (pendulum fix + spinner 0.4 + Phase 2 decisions; earlier notes from 2026-10-30), on top of commit `12d88d7` ("Adding ragdoll effect to the
-players"; `f55e795` has the course rescale). The Editor reports no compile errors. `Backups/` (pre-rescale copies of
+Last verified against repo: **2026-12-04** (end of session: Ragdoll Phase 2 steps 1–4 done, on top of commit
+`89bfdb5`; earlier notes from 2026-11-28 and 2026-10-30; `12d88d7` added the ragdoll rig, `f55e795` has the course rescale). The Editor reports no compile errors. `Backups/` (pre-rescale copies of
 `GameScene` and 4 obstacle prefabs) was committed in that work; remove it with `git rm -r Backups` once the rescaled
 course is trusted (git history keeps the originals anyway).
 
@@ -37,17 +37,43 @@ override code defaults, so tune them there. ⭐ = most important for the M1 gate
 name** (no Steam game with that name, per the user's check); "Strung Along" is the runner-up. Before deciding, also
 check the app stores and trademarks. The code namespace `SyncRush` can stay internal after a rename.
 
-**Debug left on, to remove later:** `[PushDebug]` logging (`SyncRushPlayerController._debugLogPushes`), F8
+**Debug left on, to remove later:** `[Ragdoll]` logging + F7 knock-yourself-down (`RagdollController._debugLog`,
+`_debugHitSpeed`/`_debugHitLift`, added 2026-12-04), `[PushDebug]` logging (`SyncRushPlayerController._debugLogPushes`), F8
 auto-run (`_debugAutoRun`), and F9 skip-to-end (`PlayerRaceProgress`, added 2026-10-16: moves **every** player onto
 the last bounce pad `Bounce (8)`, marks all checkpoints before Finish as passed and makes the pad the respawn point;
 bounce and hold W to land in the FinalStretchZone; **user-tested 2026-10-16: works well**). Keep F8/F9 until two-machine testing exists.
 
 ---
-## ▶ Start here next session (updated 2026-11-28, end of session)
+## ▶ Start here next session (updated 2026-12-04, end of session)
 
-**Next session: start Ragdoll Phase 2** (user asked 2026-11-28; decisions are in the table below, all picked). All
-one-machine tests are done (pendulum fix ✅, spinner back to 0.4). Short session on 2026-11-28; the 2026-10-30 notes
-below are still current.
+**Where things stand:** players now get knocked down for real. Pendulum/spinner hits ragdoll the owner, they get up
+after 1.5–2.5 s with a 0.4 s blend, the camera behaves, players are on their own `Player` layer, and the rope moves
+(leash, Tow, Slingshot, Shove) all respect a knockdown via a replicated "down" flag. Every step user-tested with
+host + VP; no console errors. Details per step in "Ragdoll Phase 2 progress" below. In terms of the 5-phase ragdoll
+plan (further down): **Phase 2 done, Phase 4 (rope) done early as part of step 4, a slice of Phase 3 (the down flag)
+done.** Remaining: Phase 3's visual part, then Phase 5 (Pull).
+
+### Next session, in order
+1. **Ragdoll Phase 3: remote ragdoll visuals.** Today the other player sees no ragdoll, only the standing model
+   sliding along with the capsule (which follows the hips). Plan to lay out first, then build:
+   - On the down flag turning true (`_downNet.OnValueChanged` on non-owners), run a local ragdoll on that peer
+     (`RagdollRig.SetRagdolled` + `Launch` with the hit velocity: send it with an RPC or a second NetworkVariable).
+   - Each tick pull the remote ragdoll's hips toward the replicated root (= owner's hips), spring/velocity-based, so
+     it lands where the owner's body is without snapping; when the flag goes false, run the same get-up blend.
+   - Decide: detach YBot on remotes too (same reason as on the owner), and what to do if the remote body drifts far
+     (teleport it). Limb flailing is random per peer: fine (cosmetic).
+   - Test: two windows side by side, each watching the other get knocked down by F7 and the pendulum.
+2. **Ragdoll Phase 5: Pull (Recover)** (GDD §5.4 `Recover`): RMB on a ragdolled teammate in range reels them in
+   (`TetherState.Recovering`, Tow's pattern; decisions 3–4 in the table below: RMB reused, only ragdolled partners).
+   Within ~6 m or on release they get up early. Needs Phase 3 so the puller can see the body they're reeling.
+3. After ragdoll works, **offer the comedy toggles**: Shove ragdolls (decision 1 note) and Option B "players kick
+   ragdolls" (step 3 note).
+4. **Jump/fall animation** (small, item 4 in the plan below): needs a Mixamo clip from the user.
+5. Still blocked: two-machine Relay test + friend playtest. On two machines also retest: host holding a Slingshot on
+   a partner who goes down (couldn't be done on one machine, see step 4).
+
+**Open items from this session:** possible mid-air get-up defect (step 2 note, only fix if a playtest shows it);
+TEMP debug keys now F7 (knockdown) + F8 + F9, remove together; "KNOCKED DOWN" is a temporary `OnGUI` label.
 
 ### Ragdoll Phase 2 progress (started 2026-12-04)
 Layout agreed 2026-12-04: (1) hit entry, (2) `RagdollController` down/follow-hips/get-up, (3) `Player` layer + masks
@@ -80,7 +106,8 @@ child of the player root, so moving the root to follow the hips drags the ragdol
     the player up regardless (logs "no floor under the hips"), and a straight-up launch is briefly near-still at its
     apex. **If a playtest shows mid-air get-ups:** only get up with floor close under the hips; at the cap keep waiting
     if airborne (death zone or landing ends it), with a ~8 s failsafe so a body draped over an edge can't stay stuck.
-- **Step 3, Player layer ✅ built 2026-12-04, awaiting test.** New layer **`Player` (slot 10)** on the `PlayerPrefab`
+- **Step 3, Player layer ✅ built 2026-12-04. Solo host run user-tested same day: "functioning well". Still to
+  check with host + VP (fold into the step 4 test): rope, Tow, Shove, Slingshot pass-through, walking through a ragdoll.** New layer **`Player` (slot 10)** on the `PlayerPrefab`
   root only (CharacterController + capsule; children keep their layers). Collision matrix: `Player` × `PlayerRagdoll`
   off, everything else still on. User picked **Option A: players pass through ragdolls** (own and others').
   Ground check (`HasWalkableGround`) now masks out `PlayerRagdoll`. Step 2's per-pair `IgnoreCollision` removed (the
@@ -89,6 +116,25 @@ child of the player root, so moving the root to follow the hips drags the ragdol
   - **Option B for later (after Phase 3):** players bump/kick ragdolls. Do it as a deliberate kick impulse on contact,
     applied on the downed player's (owner's) machine so it replicates; turn the matrix back on or detect contact
     another way. Offer alongside "Shove ragdolls" once networking is in.
+- **Step 4, tether/Shove vs knockdown ✅ done 2026-12-04.** User-tested host + VP: all step 4 tests + step 3
+  two-player checks pass; no errors in either console. Client→host direction of the down flag verified (VP F7 while
+  > 36 m apart: host not dragged). Not testable on one machine: "host holding a Slingshot on the VP when the VP goes
+  down" (switching windows releases the hold); same `IsDown` path as the verified cases, retest on two machines. Trigger: user saw the teammate
+  dragged along by a flung ragdoll (the teammate's leash runs on the teammate's machine, which didn't know).
+  - Pulled forward from Phase 3: `RagdollController` is now a **NetworkBehaviour** with an owner-written
+    `NetworkVariable<bool>` down flag; `IsDown` works on every peer; `RagdollController.IsPlayerDown(component)`.
+    The visual ragdoll is still owner-only (Phase 3).
+  - `PlayerTether`: can't start Slingshot/Tow while down (`CanStartContract`); downed players aren't targets
+    (`IsFree`, so the ▼ marker skips them); an active contract ends (Slingshot **without firing**, Tow ends) when
+    either end is down; leash + Tow pull off while either of the pair is down, then the respawn grace
+    (`_leashRespawnGrace` 3 s) once both are up (`_pairWasDown`). `PlayerShove`: no Shove while down, downed
+    players aren't targets.
+  - Rope on the hips: nothing built, `AttachPoint` already follows the root = hips on every peer.
+  - **Dropped (user agreed 2026-12-04):** "a rope snap ends the knockdown". Not in the GDD; the only snaps are the
+    final-stretch cut and a Tow break, and popping a ragdoll upright then would look odd.
+  - Also 2026-12-04: MPPM virtual player rebuilt after deleting `Library/VP` (see Coplay gotchas); works.
+  - End-of-session review fix (2026-12-04, not yet re-tested): the "KNOCKED DOWN" label checked the replicated
+    `IsDown`, so it would also show on your screen when a *teammate* went down. Now checks the local state only.
 
 ### Done on 2026-10-30 (details in the sections below)
 - **Fixes:** `TagManager.asset` "Unable to parse" popup on every startup (bare `-` lines from a hand edit; the
@@ -117,7 +163,7 @@ Test: get hit at the bottom of the swing, head-on and from the side. Does it sti
 Spinner: 0.5 felt too fast (user, 2026-11-28), so `RotationX.prefab` `Rotator.speed` is back to **0.4** (no scene
 overrides on it). Settled; ignore test 2 below.
 
-### Still needs testing (quick, one machine)
+### Still needs testing (quick, one machine) — ✅ both done 2026-11-28 (see above), kept for history
 1. **Normal round after the ragdoll rig was added** (host + VP, restart the VP: `PlayerPrefab` changed). Should feel
    exactly as before (the rig is off). Watch for anything new: odd collisions, the Slingshot pass-through, console
    errors. This is the last Phase 1 check.
@@ -133,12 +179,8 @@ overrides on it). Settled; ignore test 2 below.
 | 4 | **Pull targets** | **Only ragdolled partners** (GDD) | Falling partners stay Tow's job, so the two moves don't overlap |
 | 5 | **Player layer** | **New `Player` layer** for `PlayerPrefab`, plus collision matrix | Check ground checks, rope and camera still work after the move |
 
-### Next session, in order
-1. The two quick tests above.
-2. ~~The user picks the Phase 2 decisions~~ ✅ 2026-11-28 (table above).
-3. **Ragdoll Phase 2** (then 3–5, below). Post short progress updates; user tests after each phase.
-4. **Jump/fall animation** (small, item 4 below): needs a Mixamo clip from the user.
-5. Still blocked: two-machine Relay test + friend playtest (item 5 below).
+### Older plan (2026-11-28), superseded by "Next session, in order" at the top
+1. ~~The two quick tests above~~ ✅. 2. ~~Phase 2 decisions~~ ✅. 3. ~~Ragdoll Phase 2~~ ✅ 2026-12-04.
 
 ### Ragdoll + Pull plan and history
 1. ~~**Test pass on the untested 2026-10-16 work**~~: ✅ all done 2026-10-30 (game modes, Y Bot, lobby lineup, spawn
@@ -197,7 +239,10 @@ copies override it to 40 (push 40 into the prefab?); the outer `Bounce` script o
 said disabled; harmless, the stronger launch wins); `Assets/Prefabs/Player reference.prefab` (5 m Y Bot, user-made) is
 for size checks when building course pieces.
 **Coplay gotchas (2026-10-30):** with the MPPM virtual player open there are two Unity instances, so call
-`set_unity_project_root` with `Z:\Game Projects\New_Game` first. `save_scene` did a "Save As" to `Assets/GameScene.unity`
+`set_unity_project_root` with `Z:\Game Projects\RopeRush` first (folder renamed from `New_Game`; 2026-12-04 the
+MPPM virtual player failed with "Project Change Required / unknown Unity version" because its `Library/VP/mppm*`
+clone still linked `Assets`/`ProjectSettings` to the old `New_Game` path: fix = deactivate VPs, close Unity, delete
+`Library/VP`, reopen). `save_scene` did a "Save As" to `Assets/GameScene.unity`
 instead of saving the open scene: save with `EditorSceneManager.SaveScene` via `execute_script` instead. The scene
 screenshot tool renders this URP project flat magenta, so ask the user to look instead.
 

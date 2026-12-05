@@ -244,8 +244,11 @@ namespace SyncRush
         // ── Owner: contract ───────────────────────────────────────────────────
 
         private bool CanStartContract =>
-            _state.Value == TetherState.Idle && FindHolder() == null && !RopesCut
+            _state.Value == TetherState.Idle && FindHolder() == null && !RopesCut && !IsDown
             && gameObject.scene.name == LobbyManager.GameSceneName;
+
+        /// <summary>Knocked down (ragdolled or getting up), replicated: true on every peer.</summary>
+        private bool IsDown => RagdollController.IsPlayerDown(this);
 
         /// <summary>Final stretch or later: all ropes are cut (GDD §5.6).</summary>
         private static bool RopesCut => RaceStateMachine.Instance != null && RaceStateMachine.Instance.RopesCut;
@@ -337,6 +340,14 @@ namespace SyncRush
                 return;
             }
 
+            // Either end knocked down: a held Slingshot ends without firing, a Tow ends.
+            // (Reeling in a downed partner will be Pull (Recover)'s job, ragdoll Phase 5.)
+            if (IsDown || partner.IsDown)
+            {
+                EndContract();
+                return;
+            }
+
             float distance = Vector3.Distance(AttachPoint, partner.AttachPoint);
             if (_state.Value == TetherState.Anchored)
             {
@@ -406,6 +417,21 @@ namespace SyncRush
 
             _controller.LeashAwayDir = Vector3.zero;
             _controller.TowVelocity = Vector3.zero;
+
+            // Either of the pair knocked down: no leash and no pull, so a flung ragdoll doesn't drag its
+            // teammate along (user report 2026-12-04). Once both are up, the same grace as after a respawn,
+            // so a pair thrown past the leash length isn't yanked at full strength the instant they stand.
+            if (IsDown || mate.IsDown)
+            {
+                _pairWasDown = true;
+                return;
+            }
+            if (_pairWasDown)
+            {
+                _pairWasDown = false;
+                _leashGraceTimer = Mathf.Max(_leashGraceTimer, _leashRespawnGrace);
+            }
+
             float distance = Vector3.Distance(AttachPoint, mate.AttachPoint);
 
             if (mate._state.Value == TetherState.Towing && mate._partnerId.Value == NetworkObjectId)
@@ -432,6 +458,7 @@ namespace SyncRush
         }
 
         private const float TeleportSqr = 8f * 8f;
+        private bool _pairWasDown;
 
         private PlayerTether PartnerTether()
         {
@@ -556,7 +583,7 @@ namespace SyncRush
         }
 
         /// <summary>Not anchoring, towing, or on anyone else's rope.</summary>
-        private bool IsFree => _state.Value == TetherState.Idle && FindHolder() == null;
+        private bool IsFree => _state.Value == TetherState.Idle && FindHolder() == null && !IsDown;
 
         /// <summary>
         /// The player holding us on their rope (in <paramref name="state"/>, or any state if null),

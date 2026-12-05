@@ -1,3 +1,4 @@
+using Unity.Netcode;
 using UnityEngine;
 
 namespace SyncRush
@@ -17,10 +18,12 @@ namespace SyncRush
     ///   Mixamo "Getting Up" clips later).
     /// - <see cref="EndNow"/> (respawn, race reset) ends it instantly with no blend.
     ///
-    /// Owner-only for now: remotes see the capsule move but no ragdoll until Phase 3 (networking).
+    /// The ragdoll itself is owner-only for now: remotes see the capsule move but no ragdoll until Phase 3.
+    /// Whether the player is down IS replicated (<see cref="IsDown"/> works on every peer), so a teammate's
+    /// leash, Tow and Slingshot can react to it.
     /// </summary>
     [DefaultExecutionOrder(100)] // LateUpdate after the Animator and the controller's Model placement
-    public class RagdollController : MonoBehaviour
+    public class RagdollController : NetworkBehaviour
     {
         private enum State { Standing, Ragdolled, GettingUp }
 
@@ -82,8 +85,19 @@ namespace SyncRush
 
         private readonly RaycastHit[] _groundHits = new RaycastHit[16];
 
-        /// <summary>True while ragdolled or getting up. Hits are ignored and input is off.</summary>
-        public bool IsDown => _state != State.Standing;
+        // Down (ragdolled or getting up), written by the owner, read by every peer.
+        private readonly NetworkVariable<bool> _downNet =
+            new(false, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Owner);
+
+        /// <summary>
+        /// True while ragdolled or getting up: hits are ignored, input is off, no Slingshot/Tow/Shove, and
+        /// can't be targeted by them. Works on every peer (replicated from the owner).
+        /// </summary>
+        public bool IsDown => IsSpawned && !IsOwner ? _downNet.Value : _state != State.Standing;
+
+        /// <summary>True if <paramref name="player"/> (any component on a player) is knocked down.</summary>
+        public static bool IsPlayerDown(Component player)
+            => player != null && player.TryGetComponent(out RagdollController r) && r.IsDown;
 
         /// <summary>True while the body is a ragdoll: the controller follows <see cref="HipsPosition"/> instead of moving.</summary>
         public bool IsRagdolled => _state == State.Ragdolled;
@@ -134,7 +148,7 @@ namespace SyncRush
             _requiredDownTime = Mathf.Lerp(_minDownTime, _maxDownTime, severity);
             _downTimer = 0f;
             _settledTimer = 0f;
-            _state = State.Ragdolled;
+            SetState(State.Ragdolled);
 
             // Detach so the root can follow the hips without dragging the simulated bones. Keep it in the
             // player's scene (DontDestroyOnLoad for network players) so a scene load can't strand it.
@@ -157,7 +171,7 @@ namespace SyncRush
         {
             if (_state == State.Standing) return;
             if (_state == State.Ragdolled) Reattach();
-            _state = State.Standing;
+            SetState(State.Standing);
             if (_debugLog) Debug.Log($"[Ragdoll] {name}: knockdown ended early (teleport)");
         }
 
@@ -204,11 +218,18 @@ namespace SyncRush
 
             Reattach();
             _blendTimer = 0f;
-            _state = State.GettingUp;
+            SetState(State.GettingUp);
 
             if (_debugLog)
                 Debug.Log($"[Ragdoll] {name}: getting up after {_downTimer:F1} s" +
                           (onGround ? "" : " (no floor under the hips, standing up in the air)"));
+        }
+
+        private void SetState(State state)
+        {
+            _state = state;
+            bool down = state != State.Standing;
+            if (IsSpawned && IsOwner && _downNet.Value != down) _downNet.Value = down;
         }
 
         private void Reattach()
@@ -227,7 +248,7 @@ namespace SyncRush
             float t = _getUpBlendTime > 0f ? Mathf.Clamp01(_blendTimer / _getUpBlendTime) : 1f;
             if (t >= 1f)
             {
-                _state = State.Standing;
+                SetState(State.Standing);
                 return;
             }
 
@@ -263,7 +284,8 @@ namespace SyncRush
 
         private void OnGUI()
         {
-            if (!IsDown) return;
+            // Local state, not IsDown: IsDown is replicated, so a downed teammate would show the label on our screen.
+            if (_state == State.Standing) return;
             var style = new GUIStyle(GUI.skin.label)
             {
                 fontSize = 40,
@@ -274,10 +296,11 @@ namespace SyncRush
             GUI.Label(new Rect(0f, Screen.height * 0.25f, Screen.width, 60f), "KNOCKED DOWN", style);
         }
 
-        private void OnDestroy()
+        public override void OnDestroy()
         {
             // A detached model isn't under the player any more, so it wouldn't be destroyed with it.
             if (_ybot != null && _ybot.parent == null) Destroy(_ybot.gameObject);
+            base.OnDestroy();
         }
 
         private static string SourceName(Object source) => source != null ? source.name : "unknown";
