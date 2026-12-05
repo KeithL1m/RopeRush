@@ -151,6 +151,9 @@ namespace SyncRush
 
         private void Teleport(Vector3 position)
         {
+            // Respawn / race reset ends a knockdown at once, so the player arrives standing.
+            if (TryGetComponent(out RagdollController ragdoll)) ragdoll.EndNow();
+
             _cc.enabled = false;
             transform.position = position;
             _cc.enabled = true;

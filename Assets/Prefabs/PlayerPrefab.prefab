@@ -18,6 +18,7 @@ GameObject:
   - component: {fileID: 952393235015384072}
   - component: {fileID: 1949581178165433476}
   - component: {fileID: 2364439093370373028}
+  - component: {fileID: 5567159095578743911}
   m_Layer: 0
   m_Name: PlayerPrefab
   m_TagString: Untagged
@@ -290,6 +291,20 @@ MonoBehaviour:
   _stunTime: 0.3
   _cooldown: 1.5
   _bannerTime: 2.5
+--- !u!114 &5567159095578743911
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 7634273746890508597}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 3f114da3b0337af41bedaf4b95c24b6b, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::SyncRush.RagdollController
+  _minRagdollSpeed: 8
+  _debugLog: 1
 --- !u!1 &7634273746890508598
 GameObject:
   m_ObjectHideFlags: 0

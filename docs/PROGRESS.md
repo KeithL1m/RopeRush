@@ -49,6 +49,38 @@ bounce and hold W to land in the FinalStretchZone; **user-tested 2026-10-16: wor
 one-machine tests are done (pendulum fix ✅, spinner back to 0.4). Short session on 2026-11-28; the 2026-10-30 notes
 below are still current.
 
+### Ragdoll Phase 2 progress (started 2026-12-04)
+Layout agreed 2026-12-04: (1) hit entry, (2) `RagdollController` down/follow-hips/get-up, (3) `Player` layer + masks
+(ground check `SyncRushPlayerController.cs:415` and camera collision both use every layer and would hit the player's own
+bone colliders), (4) touch points (Teleport, rope snap, Slingshot/Tow cancel, animator, label). Main risk: the Y Bot is a
+child of the player root, so moving the root to follow the hips drags the ragdoll: plan is to detach the model while down.
+- **Step 1, hit entry ✅ built 2026-12-04; user-tested same day: the `[Ragdoll]` log fires on hazard hits.** `Knockback(..., bool ragdoll = false)`;
+  `PendulumHazard` / `SpinnerHazard` have `_ragdolls` (on) and pass it; Shove and Slingshot don't. New
+  `RagdollController` on `PlayerPrefab` (`_minRagdollSpeed` 8): `TryGoDown` only logs `[Ragdoll] ... KNOCKED DOWN`
+  for now; `IsDown` (always false until step 2) makes Knockback ignore hits. Note: every pendulum/spinner hit is
+  ≥ 20 m/s, so all of them qualify; the 8 m/s floor only matters if hazard forces are lowered later.
+- **Step 2, knockdown ✅ built 2026-12-04, awaiting test.** `RagdollController` states Standing → Ragdolled →
+  GettingUp. Going down: `YBot` is detached from `Model` (moved to the player's scene), rig on, own root colliders
+  `IgnoreCollision` vs bone colliders (redone each time: it resets when colliders are disabled), `RagdollRig.Launch`;
+  `Knockback` then skips the plain knockback and clears motion. While ragdolled the controller's `FollowRagdoll` puts the
+  root on the hips each tick (camera, rope, death zones, checkpoints follow; root colliders still trigger). Get up when
+  down ≥ 1.5–2.5 s (hit 20→40 m/s) and hips < 2 m/s for 0.2 s, or at 4 s: `StandUpAt` (ground raycast under the hips,
+  skipping own colliders), re-attach, 0.4 s pose blend in `LateUpdate` (execution order 100; `BeginGetUp` is the swap
+  point for Mixamo clips). Input + jump off until the blend ends; hits ignored while down. `PlayerRaceProgress.Teleport`
+  calls `EndNow()` (no blend). "KNOCKED DOWN" is an `OnGUI` label for now. Not yet: camera collision mask (step 3), rope
+  snap / Slingshot / Tow handling (step 4), remotes see no ragdoll (Phase 3).
+  User test 2026-12-04: "the ragdoll animation looks really good", but every hazard hit lands in the death zone, so
+  the get-up couldn't be seen. Added **F7 (TEMP debug)**: knocks the local player down in place (10 m/s backwards
+  + 4 up, `_debugHitSpeed` / `_debugHitLift`). Remove with F8/F9.
+  User test with F7: "the get back up animation looks fine". Camera "zoomed into the player" for 1–2 s on a knockdown:
+  `PlayerCameraController`'s probe skipped only colliders under the player root, and the detached bones aren't, so it
+  collapsed onto its own limbs. Fixed 2026-12-04: the probe also skips the `PlayerRagdoll` layer. Awaiting re-test.
+  - **⚠ Known possible defect (user: keep for later, fine for now, 2026-12-04): getting up in mid-air.** No explicit
+    ground requirement: "settled" (hips < 2 m/s for 0.2 s) normally means lying on something, but the 4 s cap stands
+    the player up regardless (logs "no floor under the hips"), and a straight-up launch is briefly near-still at its
+    apex. **If a playtest shows mid-air get-ups:** only get up with floor close under the hips; at the cap keep waiting
+    if airborne (death zone or landing ends it), with a ~8 s failsafe so a body draped over an edge can't stay stuck.
+
 ### Done on 2026-10-30 (details in the sections below)
 - **Fixes:** `TagManager.asset` "Unable to parse" popup on every startup (bare `-` lines from a hand edit; the
   `Obstacles` layer name had been lost in the Editor since `3215c8d`). Spawn rope hanging above the partner's head

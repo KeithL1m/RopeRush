@@ -73,6 +73,7 @@ namespace SyncRush
         // platform, or a spinning bar caught up and re-hit them in the same direction ("carried").
         private float _stunTimer;
         private bool _knockbackAirborne; // knockback holds until landing, even after the stun ends
+        private RagdollController _ragdoll; // optional; hazards that opt in knock the player down
 
         [Header("Moving Platforms")]
         [Tooltip("A moving platform carries the player while its surface is within this many degrees of level. " +
@@ -156,6 +157,7 @@ namespace SyncRush
         public override void OnNetworkSpawn()
         {
             _cc = GetComponent<CharacterController>();
+            _ragdoll = GetComponent<RagdollController>();
             _stamina = _staminaMax;
 
             if (!IsOwner)
@@ -248,6 +250,14 @@ namespace SyncRush
             // platform and never land. Only simulate once actually in GameScene.
             if (gameObject.scene.name != LobbyManager.GameSceneName) return;
 
+            // Knocked down: the body is a ragdoll, so the root just rides on its hips.
+            if (_ragdoll != null && _ragdoll.IsRagdolled)
+            {
+                FollowRagdoll();
+                return;
+            }
+            bool downed = _ragdoll != null && _ragdoll.IsDown; // getting up: no input yet
+
             float dt = Time.fixedDeltaTime;
             bool grounded = _hasFooting;
 
@@ -264,7 +274,7 @@ namespace SyncRush
 
             // ── Jump ─────────────────────────────────────────────────────────
             _jumpBufferTimer -= dt;
-            if (_jumpBufferTimer > 0f && _coyoteTimer > 0f && !InputLocked)
+            if (_jumpBufferTimer > 0f && _coyoteTimer > 0f && !InputLocked && !downed)
             {
                 _velocity.y = JumpSpeed;
                 _coyoteTimer = 0f;
@@ -284,7 +294,7 @@ namespace SyncRush
             _stunTimer -= dt;
             bool stunned = _stunTimer > 0f;
             Vector2 moveInput = _debugAutoRun ? Vector2.up : _inputReader.MoveInput;
-            Vector2 rawInput = stunned || InputLocked ? Vector2.zero : moveInput * InputDirectionMultiplier;
+            Vector2 rawInput = stunned || InputLocked || downed ? Vector2.zero : moveInput * InputDirectionMultiplier;
             Vector3 wishDir = new Vector3(rawInput.x, 0f, rawInput.y);
             wishDir = transform.TransformDirection(wishDir);
 
@@ -487,16 +497,66 @@ namespace SyncRush
         /// <summary>
         /// Hazard hit: Launch plus a hit-stun of <paramref name="stunTime"/> seconds with no movement
         /// input, during which the knockback doesn't decay while airborne. Bounce pads use plain
-        /// Launch so players keep steering on them.
+        /// Launch so players keep steering on them. <paramref name="ragdoll"/>: the hazard opts in to
+        /// knocking the player down (pendulum, spinner); Shove and the Slingshot launch leave it off.
         /// </summary>
-        public void Knockback(Vector3 velocity, float stunTime, Object source = null)
+        public void Knockback(Vector3 velocity, float stunTime, Object source = null, bool ragdoll = false)
         {
             // Hazard triggers fire for every player replica in the scene; only the owner simulates.
             if (!IsOwner) return;
 
+            // A downed player ignores every hit until they're back up.
+            if (_ragdoll != null && _ragdoll.IsDown) return;
+            if (ragdoll && _ragdoll != null && _ragdoll.TryGoDown(velocity, source))
+            {
+                // The ragdoll carries the hit from here; the capsule just follows it.
+                ClearMotion();
+                return;
+            }
+
             Launch(velocity, source);
             _stunTimer = Mathf.Max(_stunTimer, stunTime);
             _knockbackAirborne = true;
+        }
+
+        // ── Ragdoll (RagdollController) ───────────────────────────────────────
+
+        // While ragdolled the root sits on the hips, so camera, rope anchor, death zones and checkpoints
+        // follow the body. The model is detached meanwhile, so moving the root doesn't drag the bones.
+        private void FollowRagdoll()
+        {
+            Vector3 target = _ragdoll.HipsPosition;
+            _previousPosition = _interpolationActive ? _currentPosition : target;
+            transform.position = target;
+            _currentPosition = target;
+            _interpolationActive = true;
+            _hasFooting = false;
+            _platform = null;
+            HorizontalSpeed = 0f;
+        }
+
+        /// <summary>Root position for standing with the capsule's bottom on <paramref name="groundPoint"/>.</summary>
+        public Vector3 RootPositionStandingOn(Vector3 groundPoint)
+            => groundPoint + Vector3.up * (_cc.height * 0.5f + _cc.skinWidth) - transform.rotation * _cc.center;
+
+        /// <summary>Getting up from a ragdoll: place the root (standing) and start from rest.</summary>
+        public void StandUpAt(Vector3 rootPosition)
+        {
+            _cc.enabled = false;
+            transform.position = rootPosition;
+            _cc.enabled = true;
+            _previousPosition = _currentPosition = rootPosition;
+            ClearMotion();
+        }
+
+        private void ClearMotion()
+        {
+            _velocity = Vector3.zero;
+            _externalVelocity = Vector3.zero;
+            _knockbackAirborne = false;
+            _stunTimer = 0f;
+            _platform = null;
+            _jumpBufferTimer = 0f;
         }
 
         /// <summary>Current stamina normalised 0–1 (for HUD display).</summary>

@@ -12,6 +12,9 @@ namespace SyncRush
         [Tooltip("Extra upward speed added to the knockback so hits arc away instead of just sliding.")]
         [SerializeField] private float _upwardBoost = 7f;
 
+        [Tooltip("A hit from this hazard knocks the player down into a ragdoll (if fast enough, see RagdollController).")]
+        [SerializeField] private bool _ragdolls = true;
+
         [Tooltip("Seconds of hit-stun (no movement input, no airborne knockback decay) after a hit.")]
         [SerializeField] private float _stunTime = 0.6f;
 
@@ -69,7 +72,7 @@ namespace SyncRush
 
             // Knockback overwrites rather than adds, so the player's two colliders both entering
             // the ball on the same tick no longer stack into a double-strength hit.
-            player.Knockback(hit + Vector3.up * _upwardBoost, _stunTime, this);
+            player.Knockback(hit + Vector3.up * _upwardBoost, _stunTime, this, _ragdolls);
         }
     }
 }

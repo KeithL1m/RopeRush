@@ -26,6 +26,9 @@ namespace SyncRush
                  "trigger colliders, each raising its own OnTriggerEnter for one contact.")]
         [SerializeField] private float _relaunchLockout = 0.5f;
 
+        [Tooltip("A hit from this hazard knocks the player down into a ragdoll (if fast enough, see RagdollController).")]
+        [SerializeField] private bool _ragdolls = true;
+
         [Tooltip("Seconds of hit-stun (no movement input, no airborne knockback decay) after a hit.")]
         [SerializeField] private float _stunTime = 0.6f;
 
@@ -117,7 +120,7 @@ namespace SyncRush
                 if (push.sqrMagnitude < 0.0001f) push = -transform.forward;
             }
 
-            player.Knockback(push.normalized * speed + Vector3.up * _upwardBoost, _stunTime, this);
+            player.Knockback(push.normalized * speed + Vector3.up * _upwardBoost, _stunTime, this, _ragdolls);
         }
     }
 }

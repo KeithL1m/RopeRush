@@ -1,0 +1,296 @@
+using UnityEngine;
+
+namespace SyncRush
+{
+    /// <summary>
+    /// Knocks the owning player down into a ragdoll on a strong enough hazard hit, then gets them
+    /// back up (GDD §5.2). Hazards opt in by passing ragdoll: true to
+    /// <see cref="SyncRushPlayerController.Knockback"/>; Shove and the Slingshot launch never do.
+    ///
+    /// Standing → Ragdolled → GettingUp → Standing.
+    /// - Ragdolled: the YBot model is detached from the player (otherwise moving the root would drag the
+    ///   simulated bones along) and the controller moves the root onto the hips every tick, so camera,
+    ///   rope, death zones and checkpoints follow the body. No input; further hits are ignored.
+    /// - Gets up once the body has settled and the down time has passed (longer for harder hits), or at
+    ///   the hard cap: the root is placed standing over the hips, the model re-attached, and the bones
+    ///   blend from the sprawled pose into the animation (<see cref="BeginGetUp"/>; swap that for
+    ///   Mixamo "Getting Up" clips later).
+    /// - <see cref="EndNow"/> (respawn, race reset) ends it instantly with no blend.
+    ///
+    /// Owner-only for now: remotes see the capsule move but no ragdoll until Phase 3 (networking).
+    /// </summary>
+    [DefaultExecutionOrder(100)] // LateUpdate after the Animator and the controller's Model placement
+    public class RagdollController : MonoBehaviour
+    {
+        private enum State { Standing, Ragdolled, GettingUp }
+
+        [Tooltip("A ragdoll-enabled hit must be at least this fast (m/s, full hit velocity) to knock the player down. " +
+                 "Slower hits are a plain knockback.")]
+        [SerializeField] private float _minRagdollSpeed = 8f;
+
+        [Header("Down time")]
+        [Tooltip("Hit speed (m/s) that gets the shortest down time. Pendulum and spinner hits start around 20.")]
+        [SerializeField] private float _lightHitSpeed = 20f;
+
+        [Tooltip("Hit speed (m/s) that gets the longest down time.")]
+        [SerializeField] private float _heavyHitSpeed = 40f;
+
+        [Tooltip("Minimum seconds down after a light hit.")]
+        [SerializeField] private float _minDownTime = 1.5f;
+
+        [Tooltip("Minimum seconds down after a heavy hit.")]
+        [SerializeField] private float _maxDownTime = 2.5f;
+
+        [Tooltip("Always get up after this many seconds, settled or not.")]
+        [SerializeField] private float _downTimeCap = 4f;
+
+        [Tooltip("The body counts as settled once the hips move slower than this (m/s)...")]
+        [SerializeField] private float _settledSpeed = 2f;
+
+        [Tooltip("...for this many seconds in a row.")]
+        [SerializeField] private float _settledTime = 0.2f;
+
+        [Header("Getting up")]
+        [Tooltip("Seconds to blend from the sprawled pose to the standing animation.")]
+        [SerializeField] private float _getUpBlendTime = 0.4f;
+
+        [Tooltip("How far below the hips (m) to look for a floor to stand on when getting up.")]
+        [SerializeField] private float _groundSearchDistance = 6f;
+
+        [Header("Debug")]
+        [Tooltip("Log knockdowns and get-ups (Phase 2 testing).")]
+        [SerializeField] private bool _debugLog = true;
+
+        private SyncRushPlayerController _controller;
+        private RagdollRig _rig;
+        private Transform _model;          // YBot's parent ("Model")
+        private Transform _ybot;           // the rig's transform
+        private Vector3 _ybotLocalPosition;
+        private Quaternion _ybotLocalRotation;
+        private Collider[] _rootColliders; // the player's own CharacterController + capsule
+        private Collider[] _boneColliders;
+
+        private State _state;
+        private float _downTimer;
+        private float _requiredDownTime;
+        private float _settledTimer;
+
+        // Get-up blend: the sprawled pose captured just before re-attaching.
+        private Transform[] _bones;
+        private Quaternion[] _sprawlLocalRotations;
+        private Vector3 _sprawlHipsPosition;
+        private Quaternion _sprawlHipsRotation;
+        private float _blendTimer;
+
+        private readonly RaycastHit[] _groundHits = new RaycastHit[16];
+
+        /// <summary>True while ragdolled or getting up. Hits are ignored and input is off.</summary>
+        public bool IsDown => _state != State.Standing;
+
+        /// <summary>True while the body is a ragdoll: the controller follows <see cref="HipsPosition"/> instead of moving.</summary>
+        public bool IsRagdolled => _state == State.Ragdolled;
+
+        public Vector3 HipsPosition => _rig.Hips.position;
+
+        private void Awake()
+        {
+            _controller = GetComponent<SyncRushPlayerController>();
+            _rig = GetComponentInChildren<RagdollRig>(true);
+            if (_rig == null)
+            {
+                Debug.LogError($"[Ragdoll] {name}: no RagdollRig under the player. Run Sync Rush → Rebuild Player Ragdoll.");
+                enabled = false;
+                return;
+            }
+
+            _ybot = _rig.transform;
+            _model = _ybot.parent;
+            _ybotLocalPosition = _ybot.localPosition;
+            _ybotLocalRotation = _ybot.localRotation;
+
+            _rootColliders = GetComponents<Collider>();
+            var bodies = _rig.GetComponentsInChildren<Rigidbody>(true);
+            var bones = new System.Collections.Generic.List<Collider>();
+            foreach (var body in bodies) bones.AddRange(body.GetComponents<Collider>());
+            _boneColliders = bones.ToArray();
+
+            // Every transform under the model except the model root itself (restored separately on re-attach).
+            var all = _ybot.GetComponentsInChildren<Transform>(true);
+            _bones = new Transform[all.Length - 1];
+            System.Array.Copy(all, 1, _bones, 0, _bones.Length);
+            _sprawlLocalRotations = new Quaternion[_bones.Length];
+        }
+
+        /// <summary>
+        /// Called by the owner's Knockback for a ragdoll-enabled hit. Returns true if the hit knocked
+        /// the player down (fast enough and not already down); the caller then skips the plain knockback.
+        /// </summary>
+        public bool TryGoDown(Vector3 hitVelocity, Object source)
+        {
+            if (!enabled || IsDown) return false;
+
+            float speed = hitVelocity.magnitude;
+            if (speed < _minRagdollSpeed)
+            {
+                if (_debugLog)
+                    Debug.Log($"[Ragdoll] {name}: hit by '{SourceName(source)}' at {speed:F1} m/s, " +
+                              $"under {_minRagdollSpeed:F1}: plain knockback");
+                return false;
+            }
+
+            float severity = Mathf.InverseLerp(_lightHitSpeed, _heavyHitSpeed, speed);
+            _requiredDownTime = Mathf.Lerp(_minDownTime, _maxDownTime, severity);
+            _downTimer = 0f;
+            _settledTimer = 0f;
+            _state = State.Ragdolled;
+
+            // Detach so the root can follow the hips without dragging the simulated bones. Keep it in the
+            // player's scene (DontDestroyOnLoad for network players) so a scene load can't strand it.
+            _ybot.SetParent(null, true);
+            if (_ybot.gameObject.scene != gameObject.scene)
+                UnityEngine.SceneManagement.SceneManager.MoveGameObjectToScene(_ybot.gameObject, gameObject.scene);
+
+            _rig.SetRagdolled(true);
+            // IgnoreCollision resets whenever a collider is disabled, so redo it every time the bones switch on.
+            foreach (var root in _rootColliders)
+                foreach (var bone in _boneColliders)
+                    Physics.IgnoreCollision(root, bone, true);
+            _rig.Launch(hitVelocity);
+
+            if (_debugLog)
+                Debug.Log($"[Ragdoll] {name}: KNOCKED DOWN by '{SourceName(source)}' at {speed:F1} m/s, " +
+                          $"down at least {_requiredDownTime:F1} s");
+            return true;
+        }
+
+        /// <summary>Ends a knockdown instantly with no blend (respawn, race reset). Safe to call when standing.</summary>
+        public void EndNow()
+        {
+            if (_state == State.Standing) return;
+            if (_state == State.Ragdolled) Reattach();
+            _state = State.Standing;
+            if (_debugLog) Debug.Log($"[Ragdoll] {name}: knockdown ended early (teleport)");
+        }
+
+        // ── TEMP DEBUG: F7 knocks the local player down where they stand (a light hit backwards), so the
+        // get-up can be watched without a hazard throwing the player into a death zone. Remove with F8/F9.
+        [Tooltip("F7 debug knockdown: hit speed backwards (m/s) and upward pop (m/s).")]
+        [SerializeField] private float _debugHitSpeed = 10f;
+        [SerializeField] private float _debugHitLift = 4f;
+
+        private void Update()
+        {
+            if (_controller == null || !_controller.IsOwner) return;
+            if (UnityEngine.InputSystem.Keyboard.current?.f7Key.wasPressedThisFrame != true) return;
+            Vector3 hit = -transform.forward * _debugHitSpeed + Vector3.up * _debugHitLift;
+            _controller.Knockback(hit, 0f, this, ragdoll: true);
+        }
+
+        private void FixedUpdate()
+        {
+            if (_state != State.Ragdolled) return;
+
+            _downTimer += Time.fixedDeltaTime;
+            _settledTimer = _rig.Hips.linearVelocity.magnitude < _settledSpeed ? _settledTimer + Time.fixedDeltaTime : 0f;
+
+            bool settled = _settledTimer >= _settledTime;
+            if ((_downTimer >= _requiredDownTime && settled) || _downTimer >= _downTimeCap)
+                BeginGetUp();
+        }
+
+        /// <summary>
+        /// Stands the player up over the hips and starts the pose blend. Kept in one place so it can be
+        /// swapped for Mixamo "Getting Up" clips later.
+        /// </summary>
+        private void BeginGetUp()
+        {
+            // Capture the sprawl before the animator takes the bones back.
+            for (int i = 0; i < _bones.Length; i++) _sprawlLocalRotations[i] = _bones[i].localRotation;
+            _sprawlHipsPosition = _rig.Hips.position;
+            _sprawlHipsRotation = _rig.Hips.rotation;
+
+            Vector3 hips = _rig.Hips.position;
+            bool onGround = FindGround(hips, out Vector3 ground);
+            _controller.StandUpAt(onGround ? _controller.RootPositionStandingOn(ground) : hips);
+
+            Reattach();
+            _blendTimer = 0f;
+            _state = State.GettingUp;
+
+            if (_debugLog)
+                Debug.Log($"[Ragdoll] {name}: getting up after {_downTimer:F1} s" +
+                          (onGround ? "" : " (no floor under the hips, standing up in the air)"));
+        }
+
+        private void Reattach()
+        {
+            _rig.SetRagdolled(false);
+            _ybot.SetParent(_model, false);
+            _ybot.localPosition = _ybotLocalPosition;
+            _ybot.localRotation = _ybotLocalRotation;
+        }
+
+        private void LateUpdate()
+        {
+            if (_state != State.GettingUp) return;
+
+            _blendTimer += Time.deltaTime;
+            float t = _getUpBlendTime > 0f ? Mathf.Clamp01(_blendTimer / _getUpBlendTime) : 1f;
+            if (t >= 1f)
+            {
+                _state = State.Standing;
+                return;
+            }
+
+            // The animator has just written the standing pose; pull each bone back toward the sprawl.
+            float w = 1f - Mathf.SmoothStep(0f, 1f, t);
+            for (int i = 0; i < _bones.Length; i++)
+                _bones[i].localRotation = Quaternion.Slerp(_bones[i].localRotation, _sprawlLocalRotations[i], w);
+            Transform hipsT = _rig.Hips.transform;
+            hipsT.SetPositionAndRotation(
+                Vector3.Lerp(hipsT.position, _sprawlHipsPosition, w),
+                Quaternion.Slerp(hipsT.rotation, _sprawlHipsRotation, w));
+        }
+
+        private bool FindGround(Vector3 from, out Vector3 point)
+        {
+            int count = Physics.RaycastNonAlloc(from + Vector3.up * 0.5f, Vector3.down, _groundHits,
+                                                _groundSearchDistance + 0.5f, ~0, QueryTriggerInteraction.Ignore);
+            float best = float.MaxValue;
+            point = default;
+            for (int i = 0; i < count; i++)
+            {
+                var hit = _groundHits[i];
+                // Skip this player's own capsule and bones.
+                if (hit.collider.transform.IsChildOf(transform) || hit.collider.transform.IsChildOf(_ybot)) continue;
+                if (hit.distance < best)
+                {
+                    best = hit.distance;
+                    point = hit.point;
+                }
+            }
+            return best < float.MaxValue;
+        }
+
+        private void OnGUI()
+        {
+            if (!IsDown) return;
+            var style = new GUIStyle(GUI.skin.label)
+            {
+                fontSize = 40,
+                fontStyle = FontStyle.Bold,
+                alignment = TextAnchor.MiddleCenter,
+            };
+            style.normal.textColor = new Color(1f, 0.35f, 0.25f);
+            GUI.Label(new Rect(0f, Screen.height * 0.25f, Screen.width, 60f), "KNOCKED DOWN", style);
+        }
+
+        private void OnDestroy()
+        {
+            // A detached model isn't under the player any more, so it wouldn't be destroyed with it.
+            if (_ybot != null && _ybot.parent == null) Destroy(_ybot.gameObject);
+        }
+
+        private static string SourceName(Object source) => source != null ? source.name : "unknown";
+    }
+}

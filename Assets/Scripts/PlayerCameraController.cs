@@ -67,6 +67,8 @@ namespace SyncRush
         private Vector3 _smoothedAnchor;
         private Vector3 _anchorVelocity;
         private readonly RaycastHit[] _probeHits = new RaycastHit[16];
+        private static int _ragdollLayer = -2;
+        private static int RagdollLayer => _ragdollLayer != -2 ? _ragdollLayer : (_ragdollLayer = LayerMask.NameToLayer("PlayerRagdoll"));
         private float   _pitch; // degrees; positive = camera above the pivot, looking down
 
         // The camera orbits a pivot at _height * LookHeightFraction above the player. The
@@ -183,6 +185,9 @@ namespace SyncRush
             {
                 RaycastHit h = _probeHits[i];
                 if (h.collider.transform.IsChildOf(_playerRoot)) continue;
+                // Ragdoll bones: a knocked-down player's body is detached from the root, so the check
+                // above misses it and the camera collapsed onto its own limbs for the whole knockdown.
+                if (h.collider.gameObject.layer == RagdollLayer) continue;
                 if (h.distance < nearest) { nearest = h.distance; blocked = true; }
             }
 
