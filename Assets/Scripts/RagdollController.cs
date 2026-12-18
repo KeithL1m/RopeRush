@@ -18,14 +18,30 @@ namespace SyncRush
     ///   Mixamo "Getting Up" clips later).
     /// - <see cref="EndNow"/> (respawn, race reset) ends it instantly with no blend.
     ///
-    /// The ragdoll itself is owner-only for now: remotes see the capsule move but no ragdoll until Phase 3.
-    /// Whether the player is down IS replicated (<see cref="IsDown"/> works on every peer), so a teammate's
-    /// leash, Tow and Slingshot can react to it.
+    /// Networking: the owner decides every transition and replicates the state + hit velocity
+    /// (<see cref="DownNetState"/>). <see cref="IsDown"/> works on every peer, so a teammate's leash, Tow
+    /// and Slingshot can react to it. Remotes mirror the owner's transitions with the same visuals
+    /// (<see cref="EnterRagdoll"/>, <see cref="StartGetUpBlend"/>): purely cosmetic, nothing reads the
+    /// remote ragdoll's position. Limb flailing is random per peer. Not yet: pulling the remote body
+    /// toward the owner's (Phase 3 step 2), so on big hits it can land somewhere else.
     /// </summary>
     [DefaultExecutionOrder(100)] // LateUpdate after the Animator and the controller's Model placement
     public class RagdollController : NetworkBehaviour
     {
-        private enum State { Standing, Ragdolled, GettingUp }
+        private enum State : byte { Standing, Ragdolled, GettingUp }
+
+        /// <summary>Replicated knockdown state: written by the owner, mirrored by remotes.</summary>
+        public struct DownNetState : INetworkSerializeByMemcpy, System.IEquatable<DownNetState>
+        {
+            public byte State;          // a RagdollController.State
+            public byte Count;          // +1 per knockdown, so back-to-back knockdowns never look identical
+            public Vector3 HitVelocity; // the raw hit (Launch applies the boost), valid from Ragdolled on
+
+            public bool Equals(DownNetState other)
+                => State == other.State && Count == other.Count && HitVelocity == other.HitVelocity;
+            public override bool Equals(object obj) => obj is DownNetState other && Equals(other);
+            public override int GetHashCode() => System.HashCode.Combine(State, Count, HitVelocity);
+        }
 
         [Tooltip("A ragdoll-enabled hit must be at least this fast (m/s, full hit velocity) to knock the player down. " +
                  "Slower hits are a plain knockback.")]
@@ -75,6 +91,8 @@ namespace SyncRush
         private float _downTimer;
         private float _requiredDownTime;
         private float _settledTimer;
+        private Vector3 _hitVelocity;
+        private byte _knockdownCount; // owner: knockdowns so far; remote: the last one played
 
         // Get-up blend: the sprawled pose captured just before re-attaching.
         private Transform[] _bones;
@@ -85,15 +103,17 @@ namespace SyncRush
 
         private readonly RaycastHit[] _groundHits = new RaycastHit[16];
 
-        // Down (ragdolled or getting up), written by the owner, read by every peer.
-        private readonly NetworkVariable<bool> _downNet =
-            new(false, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Owner);
+        // Knockdown state + hit, written by the owner, read by every peer.
+        private readonly NetworkVariable<DownNetState> _downNet =
+            new(default, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Owner);
+
+        private bool IsRemote => IsSpawned && !IsOwner;
 
         /// <summary>
         /// True while ragdolled or getting up: hits are ignored, input is off, no Slingshot/Tow/Shove, and
         /// can't be targeted by them. Works on every peer (replicated from the owner).
         /// </summary>
-        public bool IsDown => IsSpawned && !IsOwner ? _downNet.Value : _state != State.Standing;
+        public bool IsDown => IsRemote ? _downNet.Value.State != (byte)State.Standing : _state != State.Standing;
 
         /// <summary>True if <paramref name="player"/> (any component on a player) is knocked down.</summary>
         public static bool IsPlayerDown(Component player)
@@ -127,6 +147,60 @@ namespace SyncRush
             _sprawlLocalRotations = new Quaternion[_bones.Length];
         }
 
+        public override void OnNetworkSpawn()
+        {
+            if (!IsOwner)
+            {
+                _knockdownCount = _downNet.Value.Count; // don't replay a knockdown from before we joined
+                _downNet.OnValueChanged += OnDownNetChanged;
+            }
+        }
+
+        public override void OnNetworkDespawn()
+        {
+            _downNet.OnValueChanged -= OnDownNetChanged;
+        }
+
+        private void OnDownNetChanged(DownNetState previous, DownNetState next) => SyncRemote();
+
+        /// <summary>
+        /// Remotes only: bring the local visuals in line with the owner's replicated state. Runs on every
+        /// change AND every frame, so a missed or merged change can't leave the body stuck as a ragdoll
+        /// (2026-12-18: the host's model stayed lost below the map on the client after a fall).
+        /// </summary>
+        private void SyncRemote()
+        {
+            if (!IsRemote || !enabled) return;
+            DownNetState net = _downNet.Value;
+
+            switch ((State)net.State)
+            {
+                case State.Ragdolled:
+                    if (net.Count == _knockdownCount) return; // already playing this knockdown
+                    // A new knockdown. If we somehow never stood up from the last one, drop that body first.
+                    if (_state == State.Ragdolled) Reattach();
+                    _knockdownCount = net.Count;
+                    EnterRagdoll(net.HitVelocity);
+                    if (_debugLog) Debug.Log($"[Ragdoll] {name} (remote): ragdolled #{net.Count}, hit {net.HitVelocity.magnitude:F1} m/s");
+                    break;
+
+                case State.GettingUp:
+                    if (_state != State.Ragdolled) return; // blending already, or missed the knockdown
+                    StartGetUpBlend();
+                    if (_debugLog) Debug.Log($"[Ragdoll] {name} (remote): getting up");
+                    break;
+
+                case State.Standing:
+                    // From GettingUp: let the local blend finish on its own (it started a little later than
+                    // the owner's, cutting it would pop). From Ragdolled (respawn while down): snap upright.
+                    if (_state != State.Ragdolled) return;
+                    Reattach();
+                    SetState(State.Standing);
+                    if (_debugLog) Debug.Log($"[Ragdoll] {name} (remote): knockdown ended early (teleport)");
+                    break;
+            }
+        }
+
         /// <summary>
         /// Called by the owner's Knockback for a ragdoll-enabled hit. Returns true if the hit knocked
         /// the player down (fast enough and not already down); the caller then skips the plain knockback.
@@ -148,17 +222,8 @@ namespace SyncRush
             _requiredDownTime = Mathf.Lerp(_minDownTime, _maxDownTime, severity);
             _downTimer = 0f;
             _settledTimer = 0f;
-            SetState(State.Ragdolled);
-
-            // Detach so the root can follow the hips without dragging the simulated bones. Keep it in the
-            // player's scene (DontDestroyOnLoad for network players) so a scene load can't strand it.
-            _ybot.SetParent(null, true);
-            if (_ybot.gameObject.scene != gameObject.scene)
-                UnityEngine.SceneManagement.SceneManager.MoveGameObjectToScene(_ybot.gameObject, gameObject.scene);
-
-            // The player's capsule (layer Player) and the bones (PlayerRagdoll) don't collide: Physics settings matrix.
-            _rig.SetRagdolled(true);
-            _rig.Launch(hitVelocity);
+            _knockdownCount++;
+            EnterRagdoll(hitVelocity);
 
             if (_debugLog)
                 Debug.Log($"[Ragdoll] {name}: KNOCKED DOWN by '{SourceName(source)}' at {speed:F1} m/s, " +
@@ -183,15 +248,38 @@ namespace SyncRush
 
         private void Update()
         {
+            SyncRemote(); // no-op on the owner
+
             if (_controller == null || !_controller.IsOwner) return;
             if (UnityEngine.InputSystem.Keyboard.current?.f7Key.wasPressedThisFrame != true) return;
             Vector3 hit = -transform.forward * _debugHitSpeed + Vector3.up * _debugHitLift;
             _controller.Knockback(hit, 0f, this, ragdoll: true);
         }
 
+        /// <summary>
+        /// Visuals of going down, shared by the owner and remotes: detach the model, ragdoll it, launch it.
+        /// Sets the state (the owner also replicates it with the hit).
+        /// </summary>
+        private void EnterRagdoll(Vector3 hitVelocity)
+        {
+            _hitVelocity = hitVelocity;
+            SetState(State.Ragdolled);
+
+            // Detach so the root can follow the hips without dragging the simulated bones (on remotes the
+            // root is moved by the network transform, same problem). Keep it in the player's scene
+            // (DontDestroyOnLoad for network players) so a scene load can't strand it.
+            _ybot.SetParent(null, true);
+            if (_ybot.gameObject.scene != gameObject.scene)
+                UnityEngine.SceneManagement.SceneManager.MoveGameObjectToScene(_ybot.gameObject, gameObject.scene);
+
+            // The player's capsule (layer Player) and the bones (PlayerRagdoll) don't collide: Physics settings matrix.
+            _rig.SetRagdolled(true);
+            _rig.Launch(hitVelocity);
+        }
+
         private void FixedUpdate()
         {
-            if (_state != State.Ragdolled) return;
+            if (_state != State.Ragdolled || IsRemote) return; // the owner decides when to get up
 
             _downTimer += Time.fixedDeltaTime;
             _settledTimer = _rig.Hips.linearVelocity.magnitude < _settledSpeed ? _settledTimer + Time.fixedDeltaTime : 0f;
@@ -207,29 +295,41 @@ namespace SyncRush
         /// </summary>
         private void BeginGetUp()
         {
-            // Capture the sprawl before the animator takes the bones back.
-            for (int i = 0; i < _bones.Length; i++) _sprawlLocalRotations[i] = _bones[i].localRotation;
-            _sprawlHipsPosition = _rig.Hips.position;
-            _sprawlHipsRotation = _rig.Hips.rotation;
-
             Vector3 hips = _rig.Hips.position;
             bool onGround = FindGround(hips, out Vector3 ground);
+            // The model is still detached, so moving the root doesn't disturb the sprawl captured below.
             _controller.StandUpAt(onGround ? _controller.RootPositionStandingOn(ground) : hips);
 
-            Reattach();
-            _blendTimer = 0f;
-            SetState(State.GettingUp);
+            StartGetUpBlend();
 
             if (_debugLog)
                 Debug.Log($"[Ragdoll] {name}: getting up after {_downTimer:F1} s" +
                           (onGround ? "" : " (no floor under the hips, standing up in the air)"));
         }
 
+        /// <summary>
+        /// Visuals of starting to get up, shared by the owner and remotes: capture the sprawl, re-attach
+        /// the model, start the pose blend (<see cref="LateUpdate"/>).
+        /// </summary>
+        private void StartGetUpBlend()
+        {
+            // Capture the sprawl before the animator takes the bones back.
+            for (int i = 0; i < _bones.Length; i++) _sprawlLocalRotations[i] = _bones[i].localRotation;
+            _sprawlHipsPosition = _rig.Hips.position;
+            _sprawlHipsRotation = _rig.Hips.rotation;
+
+            Reattach();
+            _blendTimer = 0f;
+            SetState(State.GettingUp);
+        }
+
+        // Local state on every peer; only the owner replicates it.
         private void SetState(State state)
         {
             _state = state;
-            bool down = state != State.Standing;
-            if (IsSpawned && IsOwner && _downNet.Value != down) _downNet.Value = down;
+            if (!IsSpawned || !IsOwner) return;
+            var net = new DownNetState { State = (byte)state, Count = _knockdownCount, HitVelocity = _hitVelocity };
+            if (!_downNet.Value.Equals(net)) _downNet.Value = net;
         }
 
         private void Reattach()
@@ -284,8 +384,8 @@ namespace SyncRush
 
         private void OnGUI()
         {
-            // Local state, not IsDown: IsDown is replicated, so a downed teammate would show the label on our screen.
-            if (_state == State.Standing) return;
+            // Own player only: remotes mirror the state too, so a downed teammate would show the label on our screen.
+            if (_state == State.Standing || IsRemote) return;
             var style = new GUIStyle(GUI.skin.label)
             {
                 fontSize = 40,

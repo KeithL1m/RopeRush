@@ -54,6 +54,8 @@ plan (further down): **Phase 2 done, Phase 4 (rope) done early as part of step 4
 done.** Remaining: Phase 3's visual part, then Phase 5 (Pull).
 
 ### Next session, in order
+0. **2026-12-18: Phase 3 step 1 done and user-tested.** Next: **step 2, pull the remote body toward the
+   owner's + teleport past 8 m** (see "Ragdoll Phase 3 progress" below; it supersedes the sketch in item 1).
 1. **Ragdoll Phase 3: remote ragdoll visuals.** Today the other player sees no ragdoll, only the standing model
    sliding along with the capsule (which follows the hips). Plan to lay out first, then build:
    - On the down flag turning true (`_downNet.OnValueChanged` on non-owners), run a local ragdoll on that peer
@@ -74,6 +76,38 @@ done.** Remaining: Phase 3's visual part, then Phase 5 (Pull).
 
 **Open items from this session:** possible mid-air get-up defect (step 2 note, only fix if a playtest shows it);
 TEMP debug keys now F7 (knockdown) + F8 + F9, remove together; "KNOCKED DOWN" is a temporary `OnGUI` label.
+
+### Ragdoll Phase 3 progress (started 2026-12-18): remote ragdoll visuals
+Plan agreed 2026-12-18: (1) remotes mirror the owner's knockdown state with the same visuals, (2) pull the remote
+hips toward the replicated root, teleport past 8 m, (3) respawn while down on both screens. Defaults picked by
+the user: detach YBot on remotes too, 8 m teleport, random limb flailing per peer is fine (cosmetic).
+- **Step 1, remotes play the ragdoll ✅ done 2026-12-18.** User-tested host + VP: ragdoll shows in both windows
+  both ways, no visual glitches, invisible-model bug fixed (see below). Not explicitly re-run: checks "label only
+  on the hit player's screen" and rope/Shove while down (unchanged `IsDown` semantics). All in `RagdollController.cs`:
+  - 1a: the bool down flag is now `NetworkVariable<DownNetState>` (state `Standing/Ragdolled/GettingUp` + raw
+    hit velocity, owner-written). Needed because the bool stayed true through the get-up blend, so remotes
+    couldn't see the get-up start. `IsDown` / `IsPlayerDown` unchanged (= not Standing).
+  - 1b: visuals split out for sharing: `EnterRagdoll(hit)` (detach, rig on, `Launch`) and `StartGetUpBlend()`
+    (capture sprawl, re-attach, blend). Owner flow otherwise unchanged (`BeginGetUp` = ground search,
+    `StandUpAt`, then `StartGetUpBlend`).
+  - 1c: remotes subscribe to `OnValueChanged` → Ragdolled: `EnterRagdoll`; Ragdolled→GettingUp:
+    `StartGetUpBlend`; Ragdolled→Standing (respawn): instant re-attach; GettingUp→Standing: let the local blend
+    finish (avoids a pop). Owner-only guards: get-up timers (`FixedUpdate`) and the "KNOCKED DOWN" label.
+    Logs `[Ragdoll] <name> (remote): ...`.
+  - Expected: no pull yet, so on big hits the remote body may land away from the owner's (step 2).
+  - **Bug (user test 2026-12-18):** host F7 off an edge → after respawn the host's model was invisible on the
+    client, and a second death zone didn't fix it. Didn't reproduce on the next run (client logs showed every
+    respawn re-attaching fine). Likely cause: the remote missed/merged a state change and stayed Ragdolled, body
+    lost below the map; a standing death zone changes nothing on the network, so it never recovered. **Fix (not
+    yet re-tested):** `DownNetState.Count` (+1 per knockdown, so identical F7 hits are distinct) and `SyncRemote()`
+    now runs on every change AND every frame, comparing the replicated state with the local one. A new knockdown
+    while still ragdolled drops the old body first. (A TEMP `model check` log found the real cause; removed.)
+  - **Real cause found (2nd repro, client hit by a pendulum, invisible on the host):** the model check showed the
+    model re-attached at the respawn but the hips ~100 m away where the remote body landed, `visible False`. YBot's
+    Animator culled while off-screen, and the skinned mesh's bounds follow the hips → it never animated the hips
+    back → never visible: deadlock. Owners never hit it (the camera follows their own body). **Fix:**
+    `RagdollRig.Awake` sets `AnimatorCullingMode.AlwaysAnimate`. The Count/`SyncRemote` hardening above stays.
+- Step 2 (next): pull + 8 m teleport. Step 3: respawn while down, checked on both screens.
 
 ### Ragdoll Phase 2 progress (started 2026-12-04)
 Layout agreed 2026-12-04: (1) hit entry, (2) `RagdollController` down/follow-hips/get-up, (3) `Player` layer + masks

@@ -48,6 +48,10 @@ namespace SyncRush
         private void Awake()
         {
             _animator = GetComponent<Animator>();
+            // Never cull: after a ragdoll the hips (which the skinned mesh's bounds follow) can be left far away
+            // and off-screen. A culling animator then never pulls them back, so the mesh never becomes visible:
+            // a deadlock (2026-12-18: a remote player stayed invisible after respawning). Max 4 players: cheap.
+            if (_animator != null) _animator.cullingMode = AnimatorCullingMode.AlwaysAnimate;
             _bodies = GetComponentsInChildren<Rigidbody>(true);
             var colliders = new System.Collections.Generic.List<Collider>();
             foreach (var body in _bodies)
