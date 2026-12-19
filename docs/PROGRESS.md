@@ -3,8 +3,8 @@
 Tracks implementation status against [GDD.md](GDD.md). Update this file whenever a
 GDD system is added, changed, or a milestone gate is crossed — don't let it drift.
 
-Last verified against repo: **2026-12-18** (end of session: Ragdoll Phase 3 + Pull (Phase 5) done on branch
-`pull-rescue`, on top of `3f69fcf`; earlier notes from 2026-12-04, 2026-11-28 and 2026-10-30; `12d88d7` added the
+Last verified against repo: **2026-12-18** (end of session: Ragdoll Phase 3 + Pull (Phase 5) done, merged into
+`main` at `104cd4d`; earlier notes from 2026-12-04, 2026-11-28 and 2026-10-30; `12d88d7` added the
 ragdoll rig, `f55e795` has the course rescale). The Editor reports no compile errors. `Backups/` (pre-rescale copies of
 `GameScene` and 4 obstacle prefabs) was committed in that work; remove it with `git rm -r Backups` once the rescaled
 course is trusted (git history keeps the originals anyway).
@@ -52,7 +52,7 @@ bounce and hold W to land in the FinalStretchZone; **user-tested 2026-10-16: wor
 **Where things stand:** the ragdoll plan is complete (all 5 phases). Hazard hits ragdoll the player, **both
 screens now see it** (remote copy follows the owner's body within ~0.2–0.4 m), and **Pull** lets you catch a flung
 teammate and reel them back (RMB on a ragdolled partner). Everything user-tested with host + VP on one machine;
-no console errors. Work is on branch **`pull-rescue`** (user commits it; merge into `main` when happy).
+no console errors. Merged into `main` (`104cd4d`) and the `pull-rescue` branch deleted, 2026-12-18.
 
 ### Done this session (2026-12-18)
 - **Ragdoll Phase 3, remote ragdoll visuals** ✅: knockdown state (Standing/Ragdolled/GettingUp + hit + counter)
@@ -75,8 +75,7 @@ no console errors. Work is on branch **`pull-rescue`** (user commits it; merge i
 2. **Offer the comedy toggles** (user wanted these once ragdoll worked): Shove ragdolls (decision 1 note) and
    Option B "players kick ragdolls" (step 3 note). Ask first, then lay out a plan.
 3. **Jump/fall animation** (small, item 4 in the plan below): needs a Mixamo jump/fall clip from the user.
-4. **Merge `pull-rescue` into `main`** once the user is happy with it.
-5. Still blocked: **two-machine Relay test + friend playtest.** Bring this list:
+4. Still blocked: **two-machine Relay test + friend playtest.** Bring this list:
    - Pull real-timer test (backlog row 17 ⭐): override at 0, catch a pendulum-flung partner in time?
    - Host holding a Slingshot on a partner who goes down (Phase 2 step 4).
    - Check "KNOCKED DOWN" shows only on the hit player's screen, and rope/Shove while down (not re-run 2026-12-18).
@@ -166,7 +165,7 @@ cases → 5d docs.
   - User test 2026-12-18: rope turns orange, but F7 knockdowns end too fast to pull (min 1.5 s, settles at once).
     → "stay down while pulled" rule in 5b (user picked it over a longer timer for everyone: a longer timer hurts
     every knockdown incl. duel/FFA players who can't be pulled).
-  - **Checkpoint:** branch `pull-rescue`, commit `3f69fcf` = Phase 3 step 2 + 5a, before the stay-down rule.
+  - **Checkpoint:** commit `3f69fcf` (now on `main`) = Phase 3 step 2 + 5a, before the stay-down rule.
 - **5b, catch + reel + stay down 🟨 built 2026-12-18, compiles, NOT yet tested.**
   - Downed player's own machine: `PlayerTether.UpdatePartnerPull`, when ragdolled and the partner `IsPulling(this)`,
     calls `RagdollController.ApplyPull(puller AttachPoint + up × _pullAimHeight (2 m), _pullReelSpeed (15),
@@ -187,7 +186,7 @@ cases → 5d docs.
   - **TEMP for testing:** `RagdollController._debugDownTimeOverride` (6 s): every knockdown lasts at least that
     (cap lifted to match). 0 = off. Remove with F7/F8/F9. **Kept on (6 s) for one-machine testing; set it to 0
     before the two-machine / friend playtest**, or real knockdown timing won't be tested.
-- **✅ Pull (Phase 5) built and user-tested on one machine, 2026-12-18** (5a–5c above; branch `pull-rescue`).
+- **✅ Pull (Phase 5) built and user-tested on one machine, 2026-12-18** (5a–5c above; merged into `main` at `104cd4d`).
   **Deferred to the two-machine / friend playtest (user, 2026-12-18):** the real-timer test, i.e. with the override
   at 0, can a player react in time to catch a partner flung by a pendulum (hit → death zone was 1.4–2.4 s), and does
   "stay down while pulled" feel right? On one machine, switching windows eats most of a 1.5–4 s knockdown. If the
