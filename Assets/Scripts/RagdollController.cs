@@ -76,6 +76,17 @@ namespace SyncRush
         [Tooltip("How far below the hips (m) to look for a floor to stand on when getting up.")]
         [SerializeField] private float _groundSearchDistance = 6f;
 
+        [Header("Remote ragdoll (another player's body, as seen on this screen)")]
+        [Tooltip("How hard the remote body's hips are pulled toward where the owner's body really is " +
+                 "(per second: gap × this = correction speed). Higher = tighter but more 'on a string'.")]
+        [SerializeField] private float _remotePullStrength = 8f;
+
+        [Tooltip("Cap on the pull's correction speed (m/s), so a big gap can't fling the body.")]
+        [SerializeField] private float _remoteMaxPullSpeed = 60f;
+
+        [Tooltip("If the remote body ends up farther than this (m) from the owner's, move it there in one jump.")]
+        [SerializeField] private float _remoteTeleportDistance = 8f;
+
         [Header("Debug")]
         [Tooltip("Log knockdowns and get-ups (Phase 2 testing).")]
         [SerializeField] private bool _debugLog = true;
@@ -93,6 +104,10 @@ namespace SyncRush
         private float _settledTimer;
         private Vector3 _hitVelocity;
         private byte _knockdownCount; // owner: knockdowns so far; remote: the last one played
+
+        // Remote pull: the root (moved by the network transform) is the owner's hips while ragdolled.
+        private Vector3 _remoteRootLast;
+        private Vector3 _remoteRootVelocity;
 
         // Get-up blend: the sprawled pose captured just before re-attaching.
         private Transform[] _bones;
@@ -118,6 +133,17 @@ namespace SyncRush
         /// <summary>True if <paramref name="player"/> (any component on a player) is knocked down.</summary>
         public static bool IsPlayerDown(Component player)
             => player != null && player.TryGetComponent(out RagdollController r) && r.IsDown;
+
+        /// <summary>
+        /// True while the body is a limp ragdoll (flying or lying), not while getting up. Works on every peer
+        /// (replicated from the owner). Pull (Recover) targets only these.
+        /// </summary>
+        public bool IsRagdolledAnyPeer
+            => IsRemote ? _downNet.Value.State == (byte)State.Ragdolled : _state == State.Ragdolled;
+
+        /// <summary>True if <paramref name="player"/> (any component on a player) is a limp ragdoll, on any peer.</summary>
+        public static bool IsPlayerRagdolled(Component player)
+            => player != null && player.TryGetComponent(out RagdollController r) && r.IsRagdolledAnyPeer;
 
         /// <summary>True while the body is a ragdoll: the controller follows <see cref="HipsPosition"/> instead of moving.</summary>
         public bool IsRagdolled => _state == State.Ragdolled;
@@ -248,7 +274,8 @@ namespace SyncRush
 
         private void Update()
         {
-            SyncRemote(); // no-op on the owner
+            SyncRemote();      // no-op on the owner
+            TrackRemoteRoot(); // no-op on the owner
 
             if (_controller == null || !_controller.IsOwner) return;
             if (UnityEngine.InputSystem.Keyboard.current?.f7Key.wasPressedThisFrame != true) return;
@@ -264,6 +291,8 @@ namespace SyncRush
         {
             _hitVelocity = hitVelocity;
             SetState(State.Ragdolled);
+            _remoteRootLast = transform.position;
+            _remoteRootVelocity = Vector3.zero;
 
             // Detach so the root can follow the hips without dragging the simulated bones (on remotes the
             // root is moved by the network transform, same problem). Keep it in the player's scene
@@ -277,9 +306,47 @@ namespace SyncRush
             _rig.Launch(hitVelocity);
         }
 
+        /// <summary>
+        /// Remotes, while ragdolled: steer the hips toward the root, which the network transform keeps on the
+        /// owner's hips. Hips only, so the limbs still flop on their joints. Visual only.
+        /// </summary>
+        private void PullRemoteBody()
+        {
+            Rigidbody hips = _rig.Hips;
+            Vector3 gap = transform.position - hips.position;
+
+            if (gap.sqrMagnitude > _remoteTeleportDistance * _remoteTeleportDistance)
+            {
+                // Safety net (snagged on something only this screen sees, etc.): move the whole body over,
+                // pose and speed kept. Physics picks up the transform move before the next step.
+                _ybot.position += gap;
+                if (_debugLog) Debug.Log($"[Ragdoll] {name} (remote): too far ({gap.magnitude:F1} m), teleported");
+                return;
+            }
+
+            Vector3 correction = Vector3.ClampMagnitude(gap * _remotePullStrength, _remoteMaxPullSpeed);
+            hips.linearVelocity = _remoteRootVelocity + correction;
+        }
+
+        // The network transform moves the root per frame, not per physics step, so measure its speed here.
+        private void TrackRemoteRoot()
+        {
+            if (_state != State.Ragdolled || !IsRemote || Time.deltaTime <= 0f) return;
+            Vector3 position = transform.position;
+            Vector3 velocity = (position - _remoteRootLast) / Time.deltaTime;
+            _remoteRootLast = position;
+            // Smooth out frame-to-frame jitter in the replicated position.
+            _remoteRootVelocity = Vector3.Lerp(_remoteRootVelocity, velocity, 1f - Mathf.Exp(-15f * Time.deltaTime));
+        }
+
         private void FixedUpdate()
         {
-            if (_state != State.Ragdolled || IsRemote) return; // the owner decides when to get up
+            if (_state != State.Ragdolled) return;
+            if (IsRemote)
+            {
+                PullRemoteBody(); // the owner decides when to get up; remotes only follow
+                return;
+            }
 
             _downTimer += Time.fixedDeltaTime;
             _settledTimer = _rig.Hips.linearVelocity.magnitude < _settledSpeed ? _settledTimer + Time.fixedDeltaTime : 0f;

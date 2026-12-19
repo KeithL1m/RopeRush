@@ -37,13 +37,20 @@ namespace SyncRush
     /// (RopeVisual.Snap, plus _snapSound), any Slingshot or Tow in progress ends without firing,
     /// no new move can start, and the leash and Tow pull are off. Shove (PlayerShove) takes over LMB.
     ///
-    /// Recover comes later in M1. A player can be in only one rope at a time: nobody can hook a
-    /// player who is anchoring, towing, or already on someone else's rope.
+    /// Pull (GDD §5.3 Recover, a rescue: decided 2026-12-18): hold Tow (RMB) while your partner is a
+    /// ragdoll (flying or lying) within max rope length. The puller is rooted; ends on release, when
+    /// the partner stops being a ragdoll (gets up, respawns), when the puller goes down, or past
+    /// _towBreakLength. Like Tow, only the puller's state replicates; the downed player's own
+    /// machine will move its own ragdoll (Phase 5 step 5b). RMB is Pull when the partner is
+    /// ragdolled, Tow otherwise.
+    ///
+    /// A player can be in only one rope at a time: nobody can hook a player who is anchoring,
+    /// towing, pulling, or already on someone else's rope.
     /// </summary>
     [RequireComponent(typeof(SyncRushPlayerController))]
     public class PlayerTether : NetworkBehaviour
     {
-        public enum TetherState : byte { Idle, Anchored, Towing }
+        public enum TetherState : byte { Idle, Anchored, Towing, Pulling }
 
         [Header("Slingshot (GDD §5.3)")]
         [SerializeField] private float _maxRopeLength = 36f;
@@ -285,6 +292,14 @@ namespace SyncRush
         {
             if (!CanStartContract) return;
 
+            // RMB on a ragdolled partner is Pull (decided 2026-11-28); otherwise Tow.
+            PlayerTether downed = FindPullTarget(_maxRopeLength);
+            if (downed != null)
+            {
+                BeginPull(downed);
+                return;
+            }
+
             // Partner only; never aimed: the player you tow is usually behind you.
             PlayerTether partner = FindTowTarget(_maxRopeLength);
             if (partner == null) return;
@@ -296,9 +311,19 @@ namespace SyncRush
             _controller.SpeedMultiplier = _towLeaderSpeedMultiplier;
         }
 
+        /// <summary>Pull (rescue): hook a ragdolled partner. The puller is rooted until it ends.</summary>
+        private void BeginPull(PlayerTether partner)
+        {
+            _partnerId.Value = partner.NetworkObjectId;
+            _tension.Value = 1f; // rope drawn taut
+            _leaderSpeed.Value = 0f;
+            _state.Value = TetherState.Pulling;
+            _controller.InputLocked = true;
+        }
+
         private void ReleaseTow()
         {
-            if (_state.Value == TetherState.Towing) EndContract();
+            if (_state.Value == TetherState.Towing || _state.Value == TetherState.Pulling) EndContract();
         }
 
         private void EndContract()
@@ -340,15 +365,23 @@ namespace SyncRush
                 return;
             }
 
+            float distance = Vector3.Distance(AttachPoint, partner.AttachPoint);
+
+            if (_state.Value == TetherState.Pulling)
+            {
+                // Ends once the partner is no longer a limp ragdoll (getting up, respawned), if the puller
+                // goes down, or if the rope would snap.
+                if (IsDown || !RagdollController.IsPlayerRagdolled(partner) || distance > _towBreakLength)
+                    EndContract();
+                return;
+            }
+
             // Either end knocked down: a held Slingshot ends without firing, a Tow ends.
-            // (Reeling in a downed partner will be Pull (Recover)'s job, ragdoll Phase 5.)
             if (IsDown || partner.IsDown)
             {
                 EndContract();
                 return;
             }
-
-            float distance = Vector3.Distance(AttachPoint, partner.AttachPoint);
             if (_state.Value == TetherState.Anchored)
             {
                 float stretch = Mathf.Clamp01(distance / _maxRopeLength);
@@ -582,7 +615,22 @@ namespace SyncRush
             return null;
         }
 
-        /// <summary>Not anchoring, towing, or on anyone else's rope.</summary>
+        /// <summary>
+        /// Pull target: your partner, if they're a limp ragdoll, not in or on any rope, and within
+        /// maxDistance, else null. Teammates only, like Tow.
+        /// </summary>
+        private PlayerTether FindPullTarget(float maxDistance)
+        {
+            foreach (var other in Spawned)
+            {
+                if (other == this || !IsPartner(other) || !RagdollController.IsPlayerRagdolled(other)) continue;
+                if (other._state.Value != TetherState.Idle || other.FindHolder() != null) continue;
+                if (Vector3.Distance(AttachPoint, other.AttachPoint) <= maxDistance) return other;
+            }
+            return null;
+        }
+
+        /// <summary>Not anchoring, towing, pulling, or on anyone else's rope.</summary>
         private bool IsFree => _state.Value == TetherState.Idle && FindHolder() == null && !IsDown;
 
         /// <summary>
@@ -664,8 +712,9 @@ namespace SyncRush
                 _partnerRope.Restore(); // a new race
             else if (RopesCut && !_partnerRope.Snapped)
                 SnapRope(_partnerRope, mate, tension);
+            bool pulling = IsPulling(mate) || mate.IsPulling(this);
             // Goes fully tense exactly where the leash starts dragging, so what you see matches what you feel.
-            TickRope(_partnerRope, mate, tension, _leashLength);
+            TickRope(_partnerRope, mate, tension, _leashLength, pulling ? PullColor : _tautColor);
         }
 
         /// <summary>A Slingshot on a rival: its own rope, shown only while anchored.</summary>
@@ -711,6 +760,9 @@ namespace SyncRush
         private float ContractTensionWith(PlayerTether other) =>
             _state.Value != TetherState.Idle && _partnerId.Value == other.NetworkObjectId ? _tension.Value : 0f;
 
+        private bool IsPulling(PlayerTether other) =>
+            _state.Value == TetherState.Pulling && _partnerId.Value == other.NetworkObjectId;
+
         private bool InGame => gameObject.scene.name == LobbyManager.GameSceneName;
 
         /// <summary>
@@ -720,20 +772,21 @@ namespace SyncRush
         /// over the next (_towBreakLength - _maxRopeLength) metres, the distance at which a tow snaps.
         /// No wobble: the user wanted overstretched rope to read as extremely tense (2026-10-12).
         /// </summary>
-        private void TickRope(RopeVisual rope, PlayerTether other, float tension, float maxLength)
+        private void TickRope(RopeVisual rope, PlayerTether other, float tension, float maxLength, Color? tautColor = null)
         {
             Vector3 from = AttachPoint;
             Vector3 to = other.AttachPoint;
             float distance = Vector3.Distance(from, to);
+            Color taut = tautColor ?? _tautColor;
 
             if (distance <= maxLength)
             {
-                rope.Tick(from, to, tension, maxLength, Color.Lerp(_slackColor, _tautColor, tension), _ropeWidth);
+                rope.Tick(from, to, tension, maxLength, Color.Lerp(_slackColor, taut, tension), _ropeWidth);
                 return;
             }
 
             float strain = Mathf.InverseLerp(maxLength, maxLength + (_towBreakLength - _maxRopeLength), distance);
-            rope.Tick(from, to, 1f, maxLength, Color.Lerp(_tautColor, _snapColor, strain),
+            rope.Tick(from, to, 1f, maxLength, Color.Lerp(taut, _snapColor, strain),
                       _ropeWidth * Mathf.Lerp(1f, _snapWidthFactor, strain));
         }
 
@@ -742,6 +795,7 @@ namespace SyncRush
         private static readonly Color ReadyColor = new(0.2f, 0.75f, 0.35f);
         private static readonly Color CooldownColor = new(0.45f, 0.45f, 0.5f);
         private static readonly Color TowColor = new(0.25f, 0.55f, 0.95f);
+        private static readonly Color PullColor = new(1f, 0.65f, 0.1f); // orange: rope and HUD while pulling
         private GUIStyle _hudLabel;
         private GUIStyle _markerLabel;
 
@@ -769,6 +823,17 @@ namespace SyncRush
             if (_state.Value == TetherState.Towing)
             {
                 DrawBar(new Rect(x, y, width, height), _tension.Value, TowColor, $"TOWING {PlayerName(_partnerId.Value)}");
+                return;
+            }
+            if (_state.Value == TetherState.Pulling)
+            {
+                DrawBar(new Rect(x, y, width, height), 1f, PullColor, $"PULLING {PlayerName(_partnerId.Value)}");
+                return;
+            }
+            PlayerTether pulledBy = FindHolder(TetherState.Pulling);
+            if (pulledBy != null)
+            {
+                DrawBar(new Rect(x, y, width, height), 1f, PullColor, $"BEING PULLED BY {PlayerName(pulledBy.NetworkObjectId)}");
                 return;
             }
             PlayerTether towedBy = FindHolder(TetherState.Towing);

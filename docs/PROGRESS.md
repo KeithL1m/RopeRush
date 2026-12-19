@@ -54,8 +54,8 @@ plan (further down): **Phase 2 done, Phase 4 (rope) done early as part of step 4
 done.** Remaining: Phase 3's visual part, then Phase 5 (Pull).
 
 ### Next session, in order
-0. **2026-12-18: Phase 3 step 1 done and user-tested.** Next: **step 2, pull the remote body toward the
-   owner's + teleport past 8 m** (see "Ragdoll Phase 3 progress" below; it supersedes the sketch in item 1).
+0. **2026-12-18: Ragdoll Phase 3 done** (remote ragdoll visuals, user-tested; see "Ragdoll Phase 3 progress"
+   below, it supersedes the sketch in item 1). **Next: item 2, Pull (Recover)**, being broken into small steps.
 1. **Ragdoll Phase 3: remote ragdoll visuals.** Today the other player sees no ragdoll, only the standing model
    sliding along with the capsule (which follows the hips). Plan to lay out first, then build:
    - On the down flag turning true (`_downNet.OnValueChanged` on non-owners), run a local ragdoll on that peer
@@ -107,7 +107,53 @@ the user: detach YBot on remotes too, 8 m teleport, random limb flailing per pee
     Animator culled while off-screen, and the skinned mesh's bounds follow the hips → it never animated the hips
     back → never visible: deadlock. Owners never hit it (the camera follows their own body). **Fix:**
     `RagdollRig.Awake` sets `AnimatorCullingMode.AlwaysAnimate`. The Count/`SyncRemote` hardening above stays.
-- Step 2 (next): pull + 8 m teleport. Step 3: respawn while down, checked on both screens.
+- **Step 2, pull the remote body ✅ done 2026-12-18.** User-tested host + VP, F7 + pendulum both ways: "running
+  fine, no jitter". Gap at get-up 0.17–0.42 m (target < 1 m), no teleports, no errors; defaults kept. TEMP gap
+  log removed. `RagdollController`, remotes only, while Ragdolled (visual only):
+  - 2a: `PullRemoteBody()` (FixedUpdate) sets the remote hips' velocity = root velocity + gap × `_remotePullStrength`
+    (8), correction capped at `_remoteMaxPullSpeed` (60 m/s). Root = owner's hips via the network transform; its
+    velocity is measured per frame in `TrackRemoteRoot()` (smoothed), since the network transform moves it per frame.
+    Hips only, limbs flop.
+  - 2b: gap > `_remoteTeleportDistance` (8 m) → whole YBot moved by the gap, logs `too far (X m), teleported`.
+  - 2c: TEMP gap-at-get-up log, used for the numbers above, removed.
+  - **Rope on big launches: decided 2026-12-18, keep it visible, no change.** No glitch seen; the user asked
+    pre-emptively. Reasons: Phase 5 Pull reels the body in along it; a flung teammate dragging the rope reads well.
+    `RopeVisual` already adapts length to the gap (1.2× slack) and restarts on an 8 m one-frame jump. **Watch item:**
+    if a playtest shows it whipping/stretching badly, fix that specific symptom; fallbacks: hide past ~1.5× leash
+    length, or fade/thin it while an end flies fast.
+- **Step 3, respawn while down ✅ covered 2026-12-18** by the step 1–2 tests (no separate run): pendulum → death zone
+  → `(remote): knockdown ended early (teleport)` in both consoles, player visible after respawn on both screens.
+- **✅ Phase 3 done 2026-12-18.** Next: Phase 5, Pull (Recover).
+
+### Ragdoll Phase 5: Pull (Recover), decided 2026-12-18
+**Pull is a rescue, not a revive (user decision 2026-12-18).** Why: knockdowns are short (1.5–4 s), so "get up
+faster" saves a second at most; but most hazard hits fling the player into a death zone 1.4–2.4 s later (respawn at
+checkpoint = lost ground). Pull catches that.
+- Hold RMB while your partner is **ragdolled** (flying or lying; not during the 0.4 s get-up) within rope range
+  (36 m): the rope stops them flying further away and reels them toward you. RMB = Tow otherwise (2026-11-28).
+- Puller is **rooted** while pulling.
+- Within ~6 m of the puller the Pull ends; they get up on the normal timer (no special early get-up).
+- Letting go early drops them: normal ragdoll, normal timer.
+- Netcode: like Tow. The puller only replicates "pulling X"; the downed player's own machine moves its own ragdoll.
+- **Parked for a future version: "revive faster"** (a pull makes the downed partner get up sooner). Dropped for now
+  because it's near-useless with short knockdowns. Revisit if knockdowns get longer, or if being down ever becomes
+  dangerous (e.g. hazards that can hit a downed body, a stamina/score cost for time spent down). Guard against
+  "tap RMB = instant revive": only count a real reel-in.
+- Supersedes the 2026-10-30 plan note "within ~6 m or on release they get up early".
+
+Build steps: 5a contract (no movement) → 5b catch + reel (downed player's own machine) → 5c arrival at ~6 m + edge
+cases → 5d docs.
+- **5a, Pull contract 🟨 built 2026-12-18, compiles, NOT yet tested.**
+  - `PlayerTether.TetherState.Pulling` (appended). RMB (`BeginTow`) checks `FindPullTarget` first: partner, limp
+    ragdoll, not in/on a rope, within `_maxRopeLength` (36 m) → `BeginPull` (puller `InputLocked`, tension 1, rope
+    taut); else Tow as before. `ReleaseTow` ends Pulling too.
+  - `FixedUpdate`: Pulling ends if the puller is down, the partner stops being a ragdoll (getting up / respawn),
+    or distance > `_towBreakLength` (54 m). The "either end down → end" rule now runs after it (Pulling exempt).
+  - `RagdollController.IsRagdolledAnyPeer` / `IsPlayerRagdolled(component)`: Ragdolled only (not GettingUp),
+    replicated.
+  - Visuals: orange (`PullColor`) partner rope while pulling (`TickRope` takes an optional taut colour); HUD bars
+    "PULLING Player N" / "BEING PULLED BY Player N".
+  - No movement yet: the body isn't caught or reeled (5b).
 
 ### Ragdoll Phase 2 progress (started 2026-12-04)
 Layout agreed 2026-12-04: (1) hit entry, (2) `RagdollController` down/follow-hips/get-up, (3) `Player` layer + masks
