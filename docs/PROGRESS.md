@@ -3,8 +3,9 @@
 Tracks implementation status against [GDD.md](GDD.md). Update this file whenever a
 GDD system is added, changed, or a milestone gate is crossed — don't let it drift.
 
-Last verified against repo: **2026-12-04** (end of session: Ragdoll Phase 2 steps 1–4 done, on top of commit
-`89bfdb5`; earlier notes from 2026-11-28 and 2026-10-30; `12d88d7` added the ragdoll rig, `f55e795` has the course rescale). The Editor reports no compile errors. `Backups/` (pre-rescale copies of
+Last verified against repo: **2026-12-18** (end of session: Ragdoll Phase 3 + Pull (Phase 5) done on branch
+`pull-rescue`, on top of `3f69fcf`; earlier notes from 2026-12-04, 2026-11-28 and 2026-10-30; `12d88d7` added the
+ragdoll rig, `f55e795` has the course rescale). The Editor reports no compile errors. `Backups/` (pre-rescale copies of
 `GameScene` and 4 obstacle prefabs) was committed in that work; remove it with `git rm -r Backups` once the rescaled
 course is trusted (git history keeps the originals anyway).
 
@@ -31,6 +32,7 @@ override code defaults, so tune them there. ⭐ = most important for the M1 gate
 | 15 | ~~**Player vs course scale**~~ | Decided 2026-10-30: player stays 5 m, course shrunk to 0.8, pendulums/spinner enlarged | Done (see "Scale trial" under "Start here"). Still judge in play: bounce height, knockback distance |
 | 14 | **Run animation speed** | `PlayerAnimator._runAnimSpeed` 9 m/s, blend tree Running at 7 m/s | Do the feet slide or skate when running / sprinting? |
 | 16 | **Ragdoll launch comedy** | `RagdollRig`: boost 1.25, extra lift 4, tumble 12 rad/s, limb flail 8 m/s, limb spin 15 rad/s | Funny enough? Too chaotic? Does the 25% extra distance feel unfair in a race? |
+| 17 ⭐ | **Pull rescue window** (added 2026-12-18) | `PlayerTether` Pull: reel 9 m/s, accel 60, aim height 2 m, arrive 6 m; `RagdollController`: stay down while pulled (on), cap 8 s; `Deathzone` lowered to y −9.3 | **Set `_debugDownTimeOverride` to 0 first.** Can a player react in time to catch a partner flung by a pendulum? Does "stay down while pulled" feel right? Is the start of a pull too snappy (accel)? |
 | 13 | **Snap look & sound** | `RopeVisual`: recoil 30 m/s (35% when slack), fade 1.5 s; `RopeSnap_TEMP.wav` (synthesized placeholder) | Does the SNAP read clearly? Replace the sound in M4 |
 
 **Name (2026-10-12):** "Sync Rush" stays the working title for now. **"Rope Rush" is the top contender for the official
@@ -38,44 +40,51 @@ name** (no Steam game with that name, per the user's check); "Strung Along" is t
 check the app stores and trademarks. The code namespace `SyncRush` can stay internal after a rename.
 
 **Debug left on, to remove later:** `[Ragdoll]` logging + F7 knock-yourself-down (`RagdollController._debugLog`,
-`_debugHitSpeed`/`_debugHitLift`, added 2026-12-04), `[PushDebug]` logging (`SyncRushPlayerController._debugLogPushes`), F8
+`_debugHitSpeed`/`_debugHitLift`, added 2026-12-04), **`_debugDownTimeOverride` 6 s** (every knockdown lasts ≥ 6 s,
+added 2026-12-18 for one-machine Pull testing; set to 0 before any real playtest), `[PushDebug]` logging (`SyncRushPlayerController._debugLogPushes`), F8
 auto-run (`_debugAutoRun`), and F9 skip-to-end (`PlayerRaceProgress`, added 2026-10-16: moves **every** player onto
 the last bounce pad `Bounce (8)`, marks all checkpoints before Finish as passed and makes the pad the respawn point;
 bounce and hold W to land in the FinalStretchZone; **user-tested 2026-10-16: works well**). Keep F8/F9 until two-machine testing exists.
 
 ---
-## ▶ Start here next session (updated 2026-12-04, end of session)
+## ▶ Start here next session (updated 2026-12-18, end of session)
 
-**Where things stand:** players now get knocked down for real. Pendulum/spinner hits ragdoll the owner, they get up
-after 1.5–2.5 s with a 0.4 s blend, the camera behaves, players are on their own `Player` layer, and the rope moves
-(leash, Tow, Slingshot, Shove) all respect a knockdown via a replicated "down" flag. Every step user-tested with
-host + VP; no console errors. Details per step in "Ragdoll Phase 2 progress" below. In terms of the 5-phase ragdoll
-plan (further down): **Phase 2 done, Phase 4 (rope) done early as part of step 4, a slice of Phase 3 (the down flag)
-done.** Remaining: Phase 3's visual part, then Phase 5 (Pull).
+**Where things stand:** the ragdoll plan is complete (all 5 phases). Hazard hits ragdoll the player, **both
+screens now see it** (remote copy follows the owner's body within ~0.2–0.4 m), and **Pull** lets you catch a flung
+teammate and reel them back (RMB on a ragdolled partner). Everything user-tested with host + VP on one machine;
+no console errors. Work is on branch **`pull-rescue`** (user commits it; merge into `main` when happy).
+
+### Done this session (2026-12-18)
+- **Ragdoll Phase 3, remote ragdoll visuals** ✅: knockdown state (Standing/Ragdolled/GettingUp + hit + counter)
+  replicated; remotes play the same ragdoll and get-up; remote hips pulled toward the owner's body, teleport past
+  8 m. Details: "Ragdoll Phase 3 progress" below.
+- **Bug fixed: invisible remote player after a respawn.** Animator culling deadlock (the off-screen hips were never
+  animated back) → `RagdollRig` sets `AlwaysAnimate`. Also hardened: remotes re-check the state every frame.
+- **Pull (Phase 5), built as a rescue** ✅ (one machine): catch + reel at 9 m/s, puller rooted, ends within 6 m /
+  on release / when either side's state changes; stay down while pulled (8 s cap). "Revive faster" parked for a
+  future version. Details: "Ragdoll Phase 5: Pull" below.
+- **Decided:** rope stays visible on big launches (watch item only); Pull = rescue, not revive.
+- **`Deathzone` lowered** in `GameScene` (y 23.0 → −9.3, user, intentional: it was too close to the course). Flung
+  players now fall ~32 m further before respawning, which also gives Pull more time to catch them.
+- Checkpoint commit `3f69fcf` = before the stay-down rule (revert option).
 
 ### Next session, in order
-0. **2026-12-18: Ragdoll Phase 3 done** (remote ragdoll visuals, user-tested; see "Ragdoll Phase 3 progress"
-   below, it supersedes the sketch in item 1). **Next: item 2, Pull (Recover)**, being broken into small steps.
-1. **Ragdoll Phase 3: remote ragdoll visuals.** Today the other player sees no ragdoll, only the standing model
-   sliding along with the capsule (which follows the hips). Plan to lay out first, then build:
-   - On the down flag turning true (`_downNet.OnValueChanged` on non-owners), run a local ragdoll on that peer
-     (`RagdollRig.SetRagdolled` + `Launch` with the hit velocity: send it with an RPC or a second NetworkVariable).
-   - Each tick pull the remote ragdoll's hips toward the replicated root (= owner's hips), spring/velocity-based, so
-     it lands where the owner's body is without snapping; when the flag goes false, run the same get-up blend.
-   - Decide: detach YBot on remotes too (same reason as on the owner), and what to do if the remote body drifts far
-     (teleport it). Limb flailing is random per peer: fine (cosmetic).
-   - Test: two windows side by side, each watching the other get knocked down by F7 and the pendulum.
-2. **Ragdoll Phase 5: Pull (Recover)** (GDD §5.4 `Recover`): RMB on a ragdolled teammate in range reels them in
-   (`TetherState.Recovering`, Tow's pattern; decisions 3–4 in the table below: RMB reused, only ragdolled partners).
-   Within ~6 m or on release they get up early. Needs Phase 3 so the puller can see the body they're reeling.
-3. After ragdoll works, **offer the comedy toggles**: Shove ragdolls (decision 1 note) and Option B "players kick
-   ragdolls" (step 3 note).
-4. **Jump/fall animation** (small, item 4 in the plan below): needs a Mixamo clip from the user.
-5. Still blocked: two-machine Relay test + friend playtest. On two machines also retest: host holding a Slingshot on
-   a partner who goes down (couldn't be done on one machine, see step 4).
+1. **Housekeeping (small, quick):** decide what to do with the TEMP debug bits. `_debugDownTimeOverride` (6 s) is
+   useful for one-machine testing but must be 0 for any real playtest. F7/F8/F9, `[Ragdoll]` and `[PushDebug]`
+   logs, and the "KNOCKED DOWN" `OnGUI` label all come out together before the friend playtest.
+2. **Offer the comedy toggles** (user wanted these once ragdoll worked): Shove ragdolls (decision 1 note) and
+   Option B "players kick ragdolls" (step 3 note). Ask first, then lay out a plan.
+3. **Jump/fall animation** (small, item 4 in the plan below): needs a Mixamo jump/fall clip from the user.
+4. **Merge `pull-rescue` into `main`** once the user is happy with it.
+5. Still blocked: **two-machine Relay test + friend playtest.** Bring this list:
+   - Pull real-timer test (backlog row 17 ⭐): override at 0, catch a pendulum-flung partner in time?
+   - Host holding a Slingshot on a partner who goes down (Phase 2 step 4).
+   - Check "KNOCKED DOWN" shows only on the hit player's screen, and rope/Shove while down (not re-run 2026-12-18).
+   - The ⭐ rows in the backlog above.
 
-**Open items from this session:** possible mid-air get-up defect (step 2 note, only fix if a playtest shows it);
-TEMP debug keys now F7 (knockdown) + F8 + F9, remove together; "KNOCKED DOWN" is a temporary `OnGUI` label.
+**Open items:** possible mid-air get-up defect (Phase 2 step 2 note, only fix if a playtest shows it); rope
+stretching on big launches (watch item, Phase 3 notes); pink (magenta) pendulums in the game view are pre-existing,
+not from ragdoll work (user, 2026-12-18).
 
 ### Ragdoll Phase 3 progress (started 2026-12-18): remote ragdoll visuals
 Plan agreed 2026-12-18: (1) remotes mirror the owner's knockdown state with the same visuals, (2) pull the remote
@@ -154,6 +163,36 @@ cases → 5d docs.
   - Visuals: orange (`PullColor`) partner rope while pulling (`TickRope` takes an optional taut colour); HUD bars
     "PULLING Player N" / "BEING PULLED BY Player N".
   - No movement yet: the body isn't caught or reeled (5b).
+  - User test 2026-12-18: rope turns orange, but F7 knockdowns end too fast to pull (min 1.5 s, settles at once).
+    → "stay down while pulled" rule in 5b (user picked it over a longer timer for everyone: a longer timer hurts
+    every knockdown incl. duel/FFA players who can't be pulled).
+  - **Checkpoint:** branch `pull-rescue`, commit `3f69fcf` = Phase 3 step 2 + 5a, before the stay-down rule.
+- **5b, catch + reel + stay down 🟨 built 2026-12-18, compiles, NOT yet tested.**
+  - Downed player's own machine: `PlayerTether.UpdatePartnerPull`, when ragdolled and the partner `IsPulling(this)`,
+    calls `RagdollController.ApplyPull(puller AttachPoint + up × _pullAimHeight (2 m), _pullReelSpeed (15),
+    _pullReelAccel (60), _pullArriveDistance (6))`. Catch: velocity away from the puller removed; reel: up to reel
+    speed toward the puller, easing to 30% over the last 6 m. Applied as a delta to every bone
+    (`RagdollRig.AddVelocity`), so limbs keep flailing.
+  - Arrival folded in from 5c: puller ends the Pull within `_pullArriveDistance` (6 m).
+  - **Stay down while pulled (trial):** `RagdollController._stayDownWhilePulled` (on) — while pulled, no get-up
+    except the `_pulledDownTimeCap` (8 s) safety cap; after the pull the normal timer resumes (past the normal 4 s
+    cap → gets up at once). **To revert:** untick it on `PlayerPrefab`, or go back to `3f69fcf`.
+  - User test 2026-12-18 (F7 + pendulum, with the TEMP 6 s override below): "smooth", but the pull was "really
+    strong"; reel speed named as the main problem → `_pullReelSpeed` 15 → 9 m/s (code default; the prefab doesn't
+    store Pull values yet). Catch and accel unchanged. ✅ User: 9 is "a lot better", keep it.
+  - **5c edge cases ✅ user-tested 2026-12-18:** puller hit mid-pull (pull ends, both play out), pulled partner
+    into a death zone (respawn, pull ends), Tow on a standing partner still works, pull up from below the platform
+    after a pendulum hit works, and F7 off an edge (no helpful momentum) then pulled back up also works:
+    `_pullAimHeight` 2 m is enough.
+  - **TEMP for testing:** `RagdollController._debugDownTimeOverride` (6 s): every knockdown lasts at least that
+    (cap lifted to match). 0 = off. Remove with F7/F8/F9. **Kept on (6 s) for one-machine testing; set it to 0
+    before the two-machine / friend playtest**, or real knockdown timing won't be tested.
+- **✅ Pull (Phase 5) built and user-tested on one machine, 2026-12-18** (5a–5c above; branch `pull-rescue`).
+  **Deferred to the two-machine / friend playtest (user, 2026-12-18):** the real-timer test, i.e. with the override
+  at 0, can a player react in time to catch a partner flung by a pendulum (hit → death zone was 1.4–2.4 s), and does
+  "stay down while pulled" feel right? On one machine, switching windows eats most of a 1.5–4 s knockdown. If the
+  window proves too short: longer Pull range, a short grace before a flung body counts as lost, or revisit
+  "stay down" (revert: untick `_stayDownWhilePulled`, or commit `3f69fcf`).
 
 ### Ragdoll Phase 2 progress (started 2026-12-04)
 Layout agreed 2026-12-04: (1) hit entry, (2) `RagdollController` down/follow-hips/get-up, (3) `Player` layer + masks
@@ -631,7 +670,7 @@ if Start Lobby says "Something went wrong connecting". `[PushDebug]` logging is 
 | # | Deliverable | Status | Notes |
 |---|---|---|---|
 | **M0** | Race state machine, checkpoints, placement, greybox straight course | 🟨 In progress | Greybox straight course built by hand in ProBuilder (`GameScene`: `Platform`, `Starting`/`Checkpoint`/`Finish` pole gates, `Deathzone`). `RaceStateMachine`, `RaceCheckpoint`, `PlayerRaceProgress`, `DeathZone`, `SpawnPointRegistry` written and wired onto those objects. **2026-09-04:** first real two-client test (host + Multiplayer Play Mode virtual player) — host/join/countdown/GO all fired correctly and remote player movement replicated well on both sides. Since then, every M0 system has been verified with host + MPPM on one machine. The only M0 item left is the two-machine Relay test, deferred 2026-10-07 because no second machine is available |
-| **M1** | Tether + ragdoll-on-impact, 4 players over Relay | 🟨 In progress | Slingshot tether works on one machine (user playtest 2026-10-07, see M1 section). Tow works on one machine (2026-10-12), feel deferred to a live test. Teams (2026-10-12, user-tested), the always-on simulated partner rope and the heavy-drag leash are built. Final stretch (rope SNAP, Shove, MVP/team result) built and user-tested on one machine 2026-10-16. Mixamo Y Bot is the character (2026-10-16), host-chosen game modes (Teams / Free-for-all) built; both user-tested 2026-10-30. Course rescaled to 0.8 and playtested 2026-10-30. Ragdoll: Phase 1 of 5 done 2026-10-30 (rig on `PlayerPrefab`, off; `RagdollRig`; look approved). Not built yet: ragdoll triggering/networking (Phases 2–4), Pull/Recover (Phase 5) |
+| **M1** | Tether + ragdoll-on-impact, 4 players over Relay | 🟨 In progress | Slingshot tether works on one machine (user playtest 2026-10-07, see M1 section). Tow works on one machine (2026-10-12), feel deferred to a live test. Teams (2026-10-12, user-tested), the always-on simulated partner rope and the heavy-drag leash are built. Final stretch (rope SNAP, Shove, MVP/team result) built and user-tested on one machine 2026-10-16. Mixamo Y Bot is the character (2026-10-16), host-chosen game modes (Teams / Free-for-all) built; both user-tested 2026-10-30. Course rescaled to 0.8 and playtested 2026-10-30. **Ragdoll: all 5 phases done** (rig 2026-10-30; knockdown + rope/Shove handling 2026-12-04; remote visuals + Pull rescue 2026-12-18), all user-tested on one machine. Left for M1: the two-machine Relay test and the friend playtest (fun gate) |
 | **M2** | Darts, status effects, ammo economy | ⬜ Not started | |
 | **M3** | Course generator, 15 chunks | ⬜ Not started | |
 | **M4** | Presentation pass | ⬜ Not started | |
@@ -723,6 +762,9 @@ All confirmed in single-player playtesting per the user (2026-09-23). **Not yet 
 
 | `TetherSystem`, Tow | 🟨 Works on one machine (host + MPPM, 2026-10-12). Feel judged "a bit weak" and deferred to a live two-player test | `Assets/Scripts/PlayerTether.cs` (`TetherState.Towing`). Hold **Tow** (new input action: RMB / gamepad left shoulder) to hook the nearest free player within 36 m, ignoring aim. The leader runs at 85% speed (`SyncRushPlayerController.SpeedMultiplier`). The towed player's own machine records the leader's replicated position as breadcrumbs every 1 m and adds `TowVelocity` toward the oldest point not yet reached or passed: `leaderSpeed × 0.6 × pull`, where pull ramps 0→1 from 10 m (`_towSlackLength`) to 36 m and holds at 1 until it snaps at 54 m (`_towBreakLength`). It's horizontal only, so the towed player keeps full control and jumps gaps themselves. Replication: the leader owns `Towing`/partner state plus a new `_leaderSpeed` NetworkVariable (from `SyncRushPlayerController.HorizontalSpeed`), with no per-tick RPCs. `_tension` doubles as tow pull, so the rope sags and tints the same way. HUD: `TOWING Player N` / `TOWED BY Player N` in blue. **Rule added to both moves:** you can't hook a player who is anchoring, towing or already on a rope, and you can't start a move while you're on someone's rope. **Input:** `InputSystem_Actions.inputactions.meta` now sets `wrapperCodePath` to `Assets/Scripts/InputSystem_Actions.cs`. It was blank, which would have generated a duplicate class next to the asset on reimport |
 
+| `RagdollController` (GDD §5.2) | ✅ Works on one machine (host + MPPM), Phases 1–4 by 2026-12-18 | `Assets/Scripts/RagdollController.cs` + `RagdollRig.cs` on `PlayerPrefab`. Pendulum/spinner hits ≥ 8 m/s ragdoll the owner; down 1.5–2.5 s by severity, once settled, cap 4 s; 0.4 s get-up blend. Replicated `DownNetState` (state + hit + knockdown count); remotes mirror it and pull their copy's hips toward the owner's body. Details: "Ragdoll Phase 2/3 progress" under "Start here" |
+| `TetherSystem`, Pull (Recover) | ✅ Works on one machine 2026-12-18; real-timer feel deferred to two machines (backlog row 17) | `PlayerTether.cs` (`TetherState.Pulling`) + `RagdollController.ApplyPull`. A rescue: RMB on a ragdolled partner within 36 m catches and reels them in at 9 m/s; puller rooted; ends within 6 m. Details: "Ragdoll Phase 5: Pull" under "Start here" |
+
 **Design note, tether vs leash (2026-10-07; the soft leash was built 2026-10-12 as the heavy-drag leash, see "Start here" item 0):** the user asked whether the rope should just keep partners together, as a leash. Decision: keep the GDD §5.3 action tether (Slingshot now, Tow/Recover later), not a physics leash. A hard leash mostly punishes, it's the GDD's top netcode risk (rubber-banding across two owners), and it undercuts the final-stretch betrayal. Open gap: with an optional tether, the pitch's "cooperation is mechanically enforced" is weak, since a strong player can ignore their partner. **Parked idea, not built:** an always-on partner rope (the GDD's `Idle` state) with a soft leash. When it's stretched past max length, the player out in front slows (e.g. −20% past 36 m). Each player only slows themselves, so it stays netcode-safe with no yank. Revisit if playtests show players ignoring their partner or the rope feeling optional, or once teams exist (2v2).
 
 **Deathzone expanded (2026-10-07):** the trigger was a 1 m slab ending ~30–40 m past the course, and big launches carried players past its edge. Only the `BoxCollider` changed: local size `(4, 40, 8)`, center `(0, -19.5, 0)`, so world bounds are now x -1054..866, z ±624, y -19..21.2. The top surface and visible slab are unchanged.
@@ -742,9 +784,9 @@ Read from the code. Nothing here is recorded as playtested, except the Finish re
 
 ## Remaining core systems (GDD §7.2) — not started
 
-`TetherSystem`, `RagdollController`, `CourseGenerator`, `StatusEffectSystem`,
-`DartProjectile`, `ProximityVoice`, `BotRacer`, presentation layer (cel shader,
-impact frames, SFX text) — none present in `Assets/Scripts` as of last verification.
+`CourseGenerator`, `StatusEffectSystem`, `DartProjectile`, `ProximityVoice`, `BotRacer`,
+presentation layer (cel shader, impact frames, SFX text) — none present in `Assets/Scripts` as of last
+verification (2026-12-18). (`TetherSystem` and `RagdollController` now exist: see the M1 systems table.)
 
 ---
 ## Reading this file

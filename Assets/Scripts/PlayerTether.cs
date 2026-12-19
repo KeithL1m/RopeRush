@@ -108,6 +108,21 @@ namespace SyncRush
         [Tooltip("A path point counts as reached within this horizontal distance.")]
         [SerializeField] private float _trailReachRadius = 2f;
 
+        [Header("Pull (rescue a ragdolled partner, GDD §5.3 Recover)")]
+        // 15 felt "really strong" in the first test (2026-12-18).
+        [Tooltip("Speed (m/s) the pulled body is reeled in toward the puller.")]
+        [SerializeField] private float _pullReelSpeed = 9f;
+
+        [Tooltip("How fast (m/s²) the reel reaches full speed. High = the rope grabs hard.")]
+        [SerializeField] private float _pullReelAccel = 60f;
+
+        [Tooltip("The body is reeled toward a point this high (m) above the puller's rope point, so it arcs over " +
+                 "bumps and edges instead of snagging.")]
+        [SerializeField] private float _pullAimHeight = 2f;
+
+        [Tooltip("The pull ends once the body is this close (m) to the puller.")]
+        [SerializeField] private float _pullArriveDistance = 6f;
+
         [Header("Leash: heavy drag between teammates")]
         [Tooltip("Teammates further apart than this are on the leash. Separate from slingshot range " +
                  "(_maxRopeLength) so the two can be tuned independently.")]
@@ -171,6 +186,7 @@ namespace SyncRush
         private const int MaxTrailPoints = 128;
 
         private SyncRushPlayerController _controller;
+        private RagdollController _ragdoll;
         private NetworkPlayer _player;
         private CharacterController _cc;
         private Transform _visual;
@@ -209,6 +225,7 @@ namespace SyncRush
         private void Awake()
         {
             _controller = GetComponent<SyncRushPlayerController>();
+            _ragdoll = GetComponent<RagdollController>();
             _player = GetComponent<NetworkPlayer>();
             _cc = GetComponent<CharacterController>();
             _visual = transform.Find("Model");
@@ -369,9 +386,10 @@ namespace SyncRush
 
             if (_state.Value == TetherState.Pulling)
             {
-                // Ends once the partner is no longer a limp ragdoll (getting up, respawned), if the puller
-                // goes down, or if the rope would snap.
-                if (IsDown || !RagdollController.IsPlayerRagdolled(partner) || distance > _towBreakLength)
+                // Ends once the partner has arrived, is no longer a limp ragdoll (getting up, respawned), if
+                // the puller goes down, or if the rope would snap.
+                if (distance <= _pullArriveDistance || IsDown || !RagdollController.IsPlayerRagdolled(partner)
+                    || distance > _towBreakLength)
                     EndContract();
                 return;
             }
@@ -457,6 +475,10 @@ namespace SyncRush
             if (IsDown || mate.IsDown)
             {
                 _pairWasDown = true;
+                // Pull: our partner is reeling our ragdoll in. We move our own body (like Tow), on our own machine.
+                if (_ragdoll != null && _ragdoll.IsRagdolled && mate.IsPulling(this))
+                    _ragdoll.ApplyPull(mate.AttachPoint + Vector3.up * _pullAimHeight,
+                                       _pullReelSpeed, _pullReelAccel, _pullArriveDistance);
                 return;
             }
             if (_pairWasDown)

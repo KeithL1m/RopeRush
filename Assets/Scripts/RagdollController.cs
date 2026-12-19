@@ -69,6 +69,14 @@ namespace SyncRush
         [Tooltip("...for this many seconds in a row.")]
         [SerializeField] private float _settledTime = 0.2f;
 
+        [Header("Being pulled (Pull rescue, PlayerTether)")]
+        [Tooltip("While a partner pulls you, stay down until the pull ends (arrival or release) instead of getting up " +
+                 "on the normal timer. Untick to go back to the normal timer (trial, 2026-12-18).")]
+        [SerializeField] private bool _stayDownWhilePulled = true;
+
+        [Tooltip("Safety cap while being pulled: get up after this many seconds down regardless (e.g. a body snagged on a wall).")]
+        [SerializeField] private float _pulledDownTimeCap = 8f;
+
         [Header("Getting up")]
         [Tooltip("Seconds to blend from the sprawled pose to the standing animation.")]
         [SerializeField] private float _getUpBlendTime = 0.4f;
@@ -88,6 +96,10 @@ namespace SyncRush
         [SerializeField] private float _remoteTeleportDistance = 8f;
 
         [Header("Debug")]
+        [Tooltip("TEMP (Pull testing, 2026-12-18): every knockdown lasts at least this many seconds (also lifts " +
+                 "the cap to match). 0 = off, normal timers. Remove with F7.")]
+        [SerializeField] private float _debugDownTimeOverride = 6f;
+
         [Tooltip("Log knockdowns and get-ups (Phase 2 testing).")]
         [SerializeField] private bool _debugLog = true;
 
@@ -104,6 +116,7 @@ namespace SyncRush
         private float _settledTimer;
         private Vector3 _hitVelocity;
         private byte _knockdownCount; // owner: knockdowns so far; remote: the last one played
+        private bool _pulledThisTick; // owner: set by ApplyPull (PlayerTether runs first), read + cleared in FixedUpdate
 
         // Remote pull: the root (moved by the network transform) is the owner's hips while ragdolled.
         private Vector3 _remoteRootLast;
@@ -246,6 +259,7 @@ namespace SyncRush
 
             float severity = Mathf.InverseLerp(_lightHitSpeed, _heavyHitSpeed, speed);
             _requiredDownTime = Mathf.Lerp(_minDownTime, _maxDownTime, severity);
+            if (_debugDownTimeOverride > 0f) _requiredDownTime = Mathf.Max(_requiredDownTime, _debugDownTimeOverride);
             _downTimer = 0f;
             _settledTimer = 0f;
             _knockdownCount++;
@@ -349,11 +363,55 @@ namespace SyncRush
             }
 
             _downTimer += Time.fixedDeltaTime;
+
+            bool pulled = _pulledThisTick;
+            _pulledThisTick = false;
+            if (pulled && _stayDownWhilePulled)
+            {
+                // Being reeled in: stay down until the pull ends; a fresh settle is needed after it.
+                _settledTimer = 0f;
+                if (_downTimer >= _pulledDownTimeCap) BeginGetUp();
+                return;
+            }
+
             _settledTimer = _rig.Hips.linearVelocity.magnitude < _settledSpeed ? _settledTimer + Time.fixedDeltaTime : 0f;
 
             bool settled = _settledTimer >= _settledTime;
-            if ((_downTimer >= _requiredDownTime && settled) || _downTimer >= _downTimeCap)
+            if ((_downTimer >= _requiredDownTime && settled) || _downTimer >= Mathf.Max(_downTimeCap, _requiredDownTime))
                 BeginGetUp();
+        }
+
+        /// <summary>
+        /// Owner, while ragdolled and a partner is pulling (called each physics tick by PlayerTether, before this
+        /// component's FixedUpdate). Catch: any velocity carrying the body away from <paramref name="target"/> is
+        /// removed, so the rope stops the flight. Reel: speeds the body toward the target up to
+        /// <paramref name="reelSpeed"/>, easing off over the last few metres before <paramref name="arriveDistance"/>.
+        /// The same velocity change goes to every bone, so the limbs keep flailing.
+        /// </summary>
+        public void ApplyPull(Vector3 target, float reelSpeed, float reelAccel, float arriveDistance)
+        {
+            if (_state != State.Ragdolled) return;
+            _pulledThisTick = true;
+
+            Rigidbody hips = _rig.Hips;
+            Vector3 to = target - hips.position;
+            float distance = to.magnitude;
+            if (distance < 0.01f) return;
+            Vector3 dir = to / distance;
+
+            Vector3 velocity = hips.linearVelocity;
+            Vector3 delta = Vector3.zero;
+
+            float away = Vector3.Dot(velocity, -dir);
+            if (away > 0f) delta += dir * away; // catch
+
+            // Ease to 30% over the last metres, not to zero, so friction can't stall it just short of arriving.
+            const float easeDistance = 6f;
+            float want = reelSpeed * Mathf.Lerp(0.3f, 1f, Mathf.InverseLerp(arriveDistance, arriveDistance + easeDistance, distance));
+            float along = Vector3.Dot(velocity + delta, dir);
+            if (along < want) delta += dir * Mathf.Min(want - along, reelAccel * Time.fixedDeltaTime);
+
+            if (delta != Vector3.zero) _rig.AddVelocity(delta);
         }
 
         /// <summary>

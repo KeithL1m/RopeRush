@@ -89,6 +89,13 @@ namespace SyncRush
                 if (!body.isKinematic) body.linearVelocity = velocity;
         }
 
+        /// <summary>Adds <paramref name="delta"/> to every bone's velocity, keeping the limbs' motion relative to each other.</summary>
+        public void AddVelocity(Vector3 delta)
+        {
+            foreach (var body in _bodies)
+                if (!body.isKinematic) body.linearVelocity += delta;
+        }
+
         /// <summary>
         /// Ragdoll launch from a hit: the hit velocity (boosted, with an extra pop up), a head-over-heels tumble
         /// in the hit direction, and random flailing per limb. The randomness is cosmetic; each peer may differ.
